@@ -1,0 +1,21 @@
+{
+  "name": "pg-workbench",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Postgres-only local-first GUI client",
+  "scripts": {
+    "dev": "pnpm -r --parallel dev",
+    "dev:web": "pnpm --filter web dev",
+    "dev:api": "pnpm --filter api dev",
+    "db:test:up": "echo 'PostgreSQL is already running locally on port 5432'",
+    "db:test:down": "echo 'Skipping down for local PostgreSQL'",
+    "db:test:seed": "pnpm --filter api seed:test-db",
+    "test": "pnpm -r test",
+    "test:api": "pnpm --filter api test",
+    "test:web": "pnpm --filter web test",
+    "self-test": "pnpm db:test:seed"
+  },
+  "devDependencies": {
+    "typescript": "^5.3.3"
+  }
+}

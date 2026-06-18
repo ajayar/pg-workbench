@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: pg_workbench_test_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: pgworkbench_agent_test
+    ports:
+      - "55432:5432"
+    volumes:
+      - pg_workbench_test_data:/var/lib/postgresql/data
+
+volumes:
+  pg_workbench_test_data:
