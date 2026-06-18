@@ -54,6 +54,12 @@ export function initMetadataSchema() {
       updated_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS connection_credentials (
+      connection_id TEXT PRIMARY KEY,
+      encrypted_password TEXT,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS saved_queries (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,

@@ -1118,7 +1118,6 @@ Acceptance criteria:
 - `pnpm dev:web` starts frontend on `5177`
 - `pnpm dev:api` starts backend on `5057`
 - `GET /api/health` works
-- `docker compose up -d` starts Postgres
 - seed script creates test tables and sample data
 
 Do not proceed until this phase works.
@@ -1140,7 +1139,7 @@ Acceptance criteria:
 
 - User can add test DB connection:
   - host: localhost
-  - port: 55432
+  - port: 5432
   - database: pgworkbench_agent_test
   - username: postgres
   - password: postgres

@@ -5,6 +5,7 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import healthRouter from './routes/health.js';
+import connectionsRouter from './routes/connections.js';
 import { initMetadataSchema } from './services/metadata/db.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -38,6 +39,7 @@ app.use(express.json());
 
 // Routes
 app.use('/api', healthRouter);
+app.use('/api/connections', connectionsRouter);
 
 // Start server
 app.listen(port, () => {

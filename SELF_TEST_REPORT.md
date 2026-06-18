@@ -50,3 +50,49 @@ This report tracks verification results for each development phase.
 
 **Next step**:
 - Phase 1 — Connection Manager
+
+---
+
+## Phase 1 — Connection Manager
+**Date/Time**: 2026-06-18
+**What was implemented**:
+- Encrypted password storage using `aes-256-cbc` behind a dedicated `CredentialManager` abstraction in SQLite `connection_credentials` table.
+- A connection caching pool system (`ConnectionManager`) in the backend API to handle PG pool recycling and test parameters dynamically.
+- Connections CRUD REST API endpoints (`GET /api/connections`, `POST /api/connections`, `PUT /api/connections/:id`, `DELETE /api/connections/:id`, `POST /api/connections/:id/test`, `POST /api/connections/test`).
+- Modern UI for managing connections:
+  - Sidebar list showing saved connections with SSL/TCP mode tags and active connection highlight indicators.
+  - Interactive Glassmorphism connection modal form with native form validation constraints and real-time live test button feedback.
+  - Deletion, editing, and selection of the active connection with persistence in LocalStorage.
+
+**Commands run**:
+- `pnpm --filter @pg-workbench/shared build`
+- `pnpm --filter @pg-workbench/api build`
+- `pnpm --filter @pg-workbench/web build`
+- `pnpm dev:api` (started backend API server in background on port `5057`)
+- `pnpm dev:web` (started web Vite server on port `5177`)
+- `curl http://localhost:5057/api/connections` (verified empty connection list)
+- `curl -X POST -H "Content-Type: application/json" -d '...' http://localhost:5057/api/connections` (verified connection creation)
+- `curl -X POST http://localhost:5057/api/connections/:id/test` (verified connection testing to local PostgreSQL)
+- Browser subagent validation flow: navigated, verified list, selected connection, edited connection, tested failure, corrected configuration, successfully saved connection.
+
+**What passed**:
+- Creation, reading, updating, testing, and deletion of connection configurations.
+- Secure separation and encryption of credentials in `connection_credentials` table.
+- Stateless active connection selection by URL path routing in backend APIs.
+- Frontend responsive connection form overlays and modal live feedback tests.
+
+**What failed**:
+- TSX ESM import error: `tsx` could not resolve `@pg-workbench/shared` exports dynamically because TSX doesn't compile files in symlinked `node_modules` by default.
+- TypeScript compilation errors due to unused icon imports (`ShieldCheck`, `ArrowRight`, `Check`) in frontend `App.tsx` and unused `uiLoading` variable.
+
+**What was fixed**:
+- Changed `@pg-workbench/shared` entry points in `package.json` to point to `dist/index.js` and built the package so it resolves natively via compiled JS.
+- Cleaned up unused imports in `App.tsx` and utilized `uiLoading` to show a beautiful spinner in the connection sidebar when fetching list.
+- Fixed `testConnection` signature to omit `name` parameter so testing unsaved connections works smoothly.
+
+**Remaining limitations**:
+- Local-first browser security: database connections are only tested from the server-side localhost API node.
+
+**Next step**:
+- Phase 2 — Schema Explorer
+
