@@ -45,3 +45,33 @@ export interface Bookmark {
   savedQueryId: string | null;
   createdAt: string;
 }
+
+export interface TableMetadata {
+  schema: string;
+  name: string;
+  type: string;
+}
+
+export interface ColumnMetadata {
+  name: string;
+  dataType: string;
+  udtName: string;
+  isNullable: boolean;
+  defaultValue: string | null;
+  isPrimaryKey: boolean;
+  isForeignKey: boolean;
+  foreignKeyTarget?: {
+    schema: string;
+    table: string;
+    column: string;
+  } | null;
+}
+
+export interface QueryExecutionResult {
+  rows: any[];
+  fields: { name: string; dataTypeId: number }[];
+  rowCount: number;
+  durationMs: number;
+  error?: string | null;
+}
+

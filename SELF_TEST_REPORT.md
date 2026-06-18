@@ -96,3 +96,54 @@ This report tracks verification results for each development phase.
 **Next step**:
 - Phase 2 — Schema Explorer
 
+---
+
+## Phase 2 & Phase 3 — Schema Explorer, SQL Editor, and Query Execution
+**Date/Time**: 2026-06-18
+**What was implemented**:
+- Catalog query introspection mapping in `introspection.ts` that lists schemas, tables, and detailed columns (data types, primary keys, and foreign keys).
+- Active database pg Pool loading in `connectionManager.getPoolById(connectionId)`.
+- SQL statement runner service in `query-runner.ts` that runs queries, measures elapsed duration, and saves logs to SQLite database `query_history` table.
+- REST API routes `/api/connections/:id/schemas`, `/api/connections/:id/schemas/:schema/tables`, `/api/connections/:id/schemas/:schema/tables/:table/columns`, `/api/connections/:id/query`, `/api/connections/:id/query/safety-check`, and `/api/query-history`.
+- Integrated CodeMirror 6 text editor into the React workspace with custom theme and Cmd+Enter shortcut mapping.
+- Formed the Schema Explorer sidebar mapping (Schema > Table > Columns tree view) with primary key and foreign key icons.
+- Built execution Results table with columns headers mapping, row count, status details, and database query error block.
+- Added Template query loader dropdown in SQL toolbar.
+- Formed Query History tab listing execution log summaries. Clicking an execution copies the query back to CodeMirror editor.
+
+**Commands run**:
+- `pnpm --filter @pg-workbench/shared build`
+- `pnpm --filter @pg-workbench/api build`
+- `pnpm --filter @pg-workbench/web build`
+- `pnpm --filter @pg-workbench/web add @uiw/react-codemirror @codemirror/lang-sql` (installed CodeMirror frontend packages)
+- `curl http://localhost:5057/api/connections/.../schemas` (tested schemas introspection endpoint)
+- `curl http://localhost:5057/api/connections/.../schemas/public/tables` (tested tables listing)
+- `curl http://localhost:5057/api/connections/.../schemas/public/tables/users/columns` (tested columns PK/FK discovery)
+- `curl -X POST -H "Content-Type: application/json" -d '...' http://localhost:5057/api/connections/.../query` (tested query runner)
+- Automated browser subagent walkthrough: verified connection selection, expanded public schema, expanded users table, loaded List Users query template, clicked Run, checked results grid, verified History log records.
+
+**What passed**:
+- Successful bulk extraction of schema elements.
+- Accurate discovery of constraint indices (primary keys, foreign keys).
+- CodeMirror SQL template loading, multi-line query editing, and execution.
+- Auto HMR and TSX server watch auto-reloading of backend route and services logic.
+- Secure, timed query execution with SQLite log audits.
+
+**What failed**:
+- TypeScript build compilation errors:
+  - implicit any type on map callback parameter `f` in `query-runner.ts`.
+  - unused declared variables (`Server`, `Sparkles`, `health`, `healthError`) in `App.tsx` after stripping Phase 1 welcoming view block.
+
+**What was fixed**:
+- Added explicit type `any` to parameter `f` in `query-runner.ts`.
+- Removed unused `Sparkles` icon import in `App.tsx`.
+- Utilized `Server`, `health`, and `healthError` to render a beautiful, real-time "API Online / Offline" status indicator in the app header.
+- Re-run builds: all TS compiler checks succeeded and production bundles compiled correctly.
+
+**Remaining limitations**:
+- Complex query structures (e.g. returning multiple result sets) will only render the last result set in the grid.
+
+**Next step**:
+- Phase 4 — Table Browser
+
+

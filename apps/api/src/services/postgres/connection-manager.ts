@@ -1,6 +1,7 @@
 import pg from 'pg';
 import { Connection } from '@pg-workbench/shared';
 import { CredentialManager } from '../metadata/credential-manager.js';
+import { db } from '../metadata/db.js';
 
 class ConnectionManager {
   private pools: Map<string, pg.Pool> = new Map();
@@ -27,6 +28,33 @@ class ConnectionManager {
     this.pools.set(conn.id, pool);
     return pool;
   }
+
+  async getPoolById(connectionId: string): Promise<pg.Pool> {
+    const existing = this.pools.get(connectionId);
+    if (existing) {
+      return existing;
+    }
+
+    const row = db.prepare('SELECT * FROM connections WHERE id = ?').get(connectionId) as any;
+    if (!row) {
+      throw new Error(`Connection not found: ${connectionId}`);
+    }
+
+    const conn: Connection = {
+      id: row.id,
+      name: row.name,
+      host: row.host,
+      port: row.port,
+      database: row.database_name,
+      username: row.username,
+      sslMode: row.ssl_mode as Connection['sslMode'],
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+
+    return this.getPool(conn);
+  }
+
 
   async testConnection(conn: Omit<Connection, 'id' | 'name' | 'createdAt' | 'updatedAt'> & { id?: string; name?: string }, password?: string): Promise<{ success: boolean; error?: string }> {
     // If testing an unsaved connection, use a client directly

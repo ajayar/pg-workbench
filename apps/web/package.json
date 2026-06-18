@@ -9,7 +9,9 @@
     "preview": "vite preview --port 5177"
   },
   "dependencies": {
+    "@codemirror/lang-sql": "^6.10.0",
     "@pg-workbench/shared": "workspace:*",
+    "@uiw/react-codemirror": "^4.25.10",
     "lucide-react": "^0.344.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0"
