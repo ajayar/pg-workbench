@@ -3,11 +3,14 @@ import {
   Database, Terminal, HelpCircle, Server, 
   Activity, CheckCircle2, AlertCircle, Plus, 
   Trash2, Edit3, RefreshCw, X, ShieldAlert,
-  Play, History, FileText, LayoutGrid
+  Play, History, FileText, LayoutGrid,
+  Filter, ArrowUpDown, ChevronUp, ChevronDown,
+  ChevronLeft, ChevronRight, Link as LinkIcon, Copy, Eye,
+  Columns, Star, Bookmark
 } from 'lucide-react';
 import CodeMirror from '@uiw/react-codemirror';
 import { sql as sqlLanguage } from '@codemirror/lang-sql';
-import { Connection, TableMetadata, ColumnMetadata, QueryHistory, QueryExecutionResult } from '@pg-workbench/shared';
+import { Connection, TableMetadata, ColumnMetadata, QueryHistory, QueryExecutionResult, SavedQuery, Bookmark as BookmarkType } from '@pg-workbench/shared';
 
 interface HealthData {
   status: string;
@@ -60,6 +63,11 @@ function App() {
   const [health, setHealth] = useState<HealthData | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
   
+  // Databases state
+  const [databases, setDatabases] = useState<string[]>([]);
+  const [selectedDatabase, setSelectedDatabase] = useState<string>('');
+  const [tableFilterQuery, setTableFilterQuery] = useState('');
+
   // Introspection states
   const [schemas, setSchemas] = useState<string[]>([]);
   const [expandedSchemas, setExpandedSchemas] = useState<Record<string, boolean>>({});
@@ -68,12 +76,105 @@ function App() {
   const [columnsByTable, setColumnsByTable] = useState<Record<string, ColumnMetadata[]>>({});
   const [schemaLoading, setSchemaLoading] = useState(false);
 
+  const handleDatabaseChange = (dbName: string) => {
+    setSelectedDatabase(dbName);
+    setSchemas([]);
+    setTablesBySchema({});
+    setColumnsByTable({});
+    fetchSchemas(activeConnId!, dbName);
+  };
+
   // SQL Editor & Query execution states
   const [sql, setSql] = useState('SELECT * FROM users LIMIT 10;');
   const [queryExecuting, setQueryExecuting] = useState(false);
   const [queryResult, setQueryResult] = useState<QueryExecutionResult | null>(null);
   const [queryHistory, setQueryHistory] = useState<QueryHistory[]>([]);
-  const [activeTab, setActiveTab] = useState<'results' | 'history'>('results');
+  const [activeTab, setActiveTab] = useState<'results' | 'history' | 'saved-queries'>('results');
+
+  // Saved queries & bookmarks states
+  const [savedQueries, setSavedQueries] = useState<SavedQuery[]>([]);
+  const [bookmarks, setBookmarks] = useState<BookmarkType[]>([]);
+  const [showSaveQueryModal, setShowSaveQueryModal] = useState(false);
+  const [editingQuery, setEditingQuery] = useState<SavedQuery | null>(null);
+  
+  // Save query form state
+  const [queryFormData, setQueryFormData] = useState({
+    name: '',
+    description: '',
+    tags: ''
+  });
+
+  // Tab & Multi-Tab States
+  const [tabs, setTabs] = useState<any[]>([
+    { id: 'query-editor', title: 'SQL Editor', type: 'query' }
+  ]);
+  const [activeTabId, setActiveTabId] = useState<string>('query-editor');
+  const [tabContextMenu, setTabContextMenu] = useState<{
+    tabId: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [tableInitialFilters, setTableInitialFilters] = useState<Record<string, any>>({});
+  
+  // Selected Row State for JSON Sidebar
+  const [selectedRow, setSelectedRow] = useState<any | null>(null);
+
+  const handleOpenTableTab = (schema: string, tableName: string, initialFilter?: any, databaseName?: string) => {
+    const dbName = databaseName || selectedDatabase;
+    const tabId = `table-${dbName}-${schema}.${tableName}`;
+    const existingTab = tabs.find(t => t.id === tabId);
+    
+    if (initialFilter) {
+      setTableInitialFilters(prev => ({
+        ...prev,
+        [tabId]: [...(prev[tabId] || []), initialFilter]
+      }));
+    }
+    
+    if (existingTab) {
+      setActiveTabId(tabId);
+    } else {
+      const title = schema === 'public' ? tableName : `${schema}.${tableName}`;
+      const newTab = {
+        id: tabId,
+        title: title,
+        type: 'table',
+        schemaName: schema,
+        tableName: tableName,
+        databaseName: dbName
+      };
+      setTabs(prev => [...prev, newTab]);
+      setActiveTabId(tabId);
+    }
+  };
+
+  const handleCloseTab = (tabId: string) => {
+    const index = tabs.findIndex(t => t.id === tabId);
+    if (index === -1) return;
+    const newTabs = tabs.filter(t => t.id !== tabId);
+    setTabs(newTabs);
+    if (activeTabId === tabId) {
+      const nextActiveTab = newTabs[index - 1] || newTabs[0];
+      setActiveTabId(nextActiveTab.id);
+    }
+  };
+
+  const handleCloseOtherTabs = (tabId: string) => {
+    const newTabs = tabs.filter(t => t.id === 'query-editor' || t.id === tabId);
+    setTabs(newTabs);
+    const isStillOpen = newTabs.some(t => t.id === activeTabId);
+    if (!isStillOpen) {
+      setActiveTabId(tabId);
+    }
+  };
+
+  const handleOpenForeignTable = (foreignSchema: string, foreignTable: string, foreignColumn: string, value: string) => {
+    handleOpenTableTab(foreignSchema, foreignTable, {
+      column: foreignColumn,
+      operator: '=',
+      value: value
+    });
+  };
 
   // UI states
   const [showModal, setShowModal] = useState(false);
@@ -102,17 +203,21 @@ function App() {
     fetchConnections();
     fetchHealth();
     fetchQueryHistory();
+    fetchSavedQueries();
+    fetchBookmarks();
     
     // Poll API Health
     const interval = setInterval(fetchHealth, 5000);
     return () => clearInterval(interval);
   }, []);
 
-  // Fetch schema when active connection changes
+  // Fetch databases when active connection changes
   useEffect(() => {
     if (activeConnId) {
-      fetchSchemas(activeConnId);
+      fetchDatabases(activeConnId);
     } else {
+      setDatabases([]);
+      setSelectedDatabase('');
       setSchemas([]);
       setTablesBySchema({});
       setColumnsByTable({});
@@ -146,10 +251,25 @@ function App() {
     }
   };
 
-  const fetchSchemas = async (connId: string) => {
+  const fetchDatabases = async (connId: string) => {
+    try {
+      const response = await fetch(`${API_BASE}/connections/${connId}/databases`);
+      if (!response.ok) throw new Error('Failed to load databases');
+      const data = await response.json();
+      setDatabases(data);
+      const defaultDb = data.includes('postgres') ? 'postgres' : (data[0] || '');
+      setSelectedDatabase(defaultDb);
+      fetchSchemas(connId, defaultDb);
+    } catch (err) {
+      console.error('Failed to fetch databases:', err);
+    }
+  };
+
+  const fetchSchemas = async (connId: string, databaseName?: string) => {
     setSchemaLoading(true);
     try {
-      const response = await fetch(`${API_BASE}/connections/${connId}/schemas`);
+      const dbParam = databaseName ? `?database=${encodeURIComponent(databaseName)}` : '';
+      const response = await fetch(`${API_BASE}/connections/${connId}/schemas${dbParam}`);
       if (!response.ok) throw new Error('Failed to load schemas');
       const data = await response.json();
       setSchemas(data);
@@ -157,10 +277,10 @@ function App() {
       // Auto expand public schema if available
       if (data.includes('public')) {
         setExpandedSchemas(prev => ({ ...prev, public: true }));
-        fetchTables(connId, 'public');
+        fetchTables(connId, 'public', databaseName);
       } else if (data.length > 0) {
         setExpandedSchemas(prev => ({ ...prev, [data[0]]: true }));
-        fetchTables(connId, data[0]);
+        fetchTables(connId, data[0], databaseName);
       }
     } catch (err) {
       console.error('Failed to fetch schemas:', err);
@@ -169,9 +289,10 @@ function App() {
     }
   };
 
-  const fetchTables = async (connId: string, schema: string) => {
+  const fetchTables = async (connId: string, schema: string, databaseName?: string) => {
     try {
-      const response = await fetch(`${API_BASE}/connections/${connId}/schemas/${schema}/tables`);
+      const dbParam = databaseName ? `?database=${encodeURIComponent(databaseName)}` : '';
+      const response = await fetch(`${API_BASE}/connections/${connId}/schemas/${schema}/tables${dbParam}`);
       if (!response.ok) throw new Error('Failed to load tables');
       const data = await response.json();
       setTablesBySchema(prev => ({ ...prev, [schema]: data }));
@@ -180,10 +301,11 @@ function App() {
     }
   };
 
-  const fetchColumns = async (connId: string, schema: string, tableName: string) => {
+  const fetchColumns = async (connId: string, schema: string, tableName: string, databaseName?: string) => {
     const key = `${schema}.${tableName}`;
     try {
-      const response = await fetch(`${API_BASE}/connections/${connId}/schemas/${schema}/tables/${tableName}/columns`);
+      const dbParam = databaseName ? `?database=${encodeURIComponent(databaseName)}` : '';
+      const response = await fetch(`${API_BASE}/connections/${connId}/schemas/${schema}/tables/${tableName}/columns${dbParam}`);
       if (!response.ok) throw new Error('Failed to load columns');
       const data = await response.json();
       setColumnsByTable(prev => ({ ...prev, [key]: data }));
@@ -203,6 +325,202 @@ function App() {
     }
   };
 
+  const fetchSavedQueries = async () => {
+    try {
+      const response = await fetch(`${API_BASE}/saved-queries`);
+      if (!response.ok) throw new Error('Failed to load saved queries');
+      const data = await response.json();
+      setSavedQueries(data);
+    } catch (err) {
+      console.error('Failed to load saved queries:', err);
+    }
+  };
+
+  const fetchBookmarks = async () => {
+    try {
+      const response = await fetch(`${API_BASE}/bookmarks`);
+      if (!response.ok) throw new Error('Failed to load bookmarks');
+      const data = await response.json();
+      setBookmarks(data);
+    } catch (err) {
+      console.error('Failed to load bookmarks:', err);
+    }
+  };
+
+  const handleOpenSaveQueryModal = (query?: SavedQuery) => {
+    if (query) {
+      setEditingQuery(query);
+      setQueryFormData({
+        name: query.name,
+        description: query.description || '',
+        tags: query.tags.join(', ')
+      });
+    } else {
+      setEditingQuery(null);
+      setQueryFormData({
+        name: '',
+        description: '',
+        tags: ''
+      });
+    }
+    setShowSaveQueryModal(true);
+  };
+
+  const handleSaveQuery = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!queryFormData.name.trim()) {
+      alert('Query name is required');
+      return;
+    }
+
+    const tagsArray = queryFormData.tags
+      ? queryFormData.tags.split(',').map(t => t.trim()).filter(Boolean)
+      : [];
+
+    const payload = {
+      name: queryFormData.name.trim(),
+      description: queryFormData.description.trim() || null,
+      sql: sql.trim(),
+      tags: tagsArray,
+      connectionId: activeConnId,
+      isFavorite: editingQuery ? editingQuery.isFavorite : false
+    };
+
+    try {
+      let response;
+      if (editingQuery) {
+        response = await fetch(`${API_BASE}/saved-queries/${editingQuery.id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+      } else {
+        response = await fetch(`${API_BASE}/saved-queries`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+      }
+
+      if (!response.ok) {
+        const errData = await response.json();
+        throw new Error(errData.error || 'Failed to save query');
+      }
+
+      await fetchSavedQueries();
+      setShowSaveQueryModal(false);
+      setEditingQuery(null);
+    } catch (err: any) {
+      alert(`Failed to save query: ${err.message}`);
+    }
+  };
+
+  const handleToggleFavoriteQuery = async (query: SavedQuery, e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      const response = await fetch(`${API_BASE}/saved-queries/${query.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          isFavorite: !query.isFavorite
+        })
+      });
+
+      if (!response.ok) throw new Error('Failed to toggle favorite');
+      await fetchSavedQueries();
+    } catch (err: any) {
+      alert(err.message);
+    }
+  };
+
+  const handleDeleteSavedQuery = async (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!confirm('Are you sure you want to delete this saved query?')) return;
+    try {
+      const response = await fetch(`${API_BASE}/saved-queries/${id}`, {
+        method: 'DELETE'
+      });
+      if (!response.ok) throw new Error('Failed to delete query');
+      await fetchSavedQueries();
+      await fetchBookmarks();
+    } catch (err: any) {
+      alert(err.message);
+    }
+  };
+
+  const handleToggleTableBookmark = async (schema: string, tableName: string, dbOverride?: string) => {
+    if (!activeConnId) return;
+    const dbName = dbOverride || selectedDatabase;
+    
+    const existing = bookmarks.find(
+      b => b.type === 'table' && 
+           b.connectionId === activeConnId && 
+           b.databaseName === dbName &&
+           b.schemaName === schema && 
+           b.tableName === tableName
+    );
+
+    try {
+      if (existing) {
+        const response = await fetch(`${API_BASE}/bookmarks/${existing.id}`, {
+          method: 'DELETE'
+        });
+        if (!response.ok) throw new Error('Failed to delete bookmark');
+      } else {
+        const label = schema === 'public' ? tableName : `${schema}.${tableName}`;
+        const response = await fetch(`${API_BASE}/bookmarks`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            type: 'table',
+            label,
+            connectionId: activeConnId,
+            schemaName: schema,
+            tableName,
+            databaseName: dbName
+          })
+        });
+        if (!response.ok) throw new Error('Failed to create bookmark');
+      }
+      await fetchBookmarks();
+    } catch (err: any) {
+      alert(err.message);
+    }
+  };
+
+  const handleToggleQueryBookmark = async (query: SavedQuery, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!activeConnId) return;
+
+    const existing = bookmarks.find(
+      b => b.type === 'query' && b.savedQueryId === query.id
+    );
+
+    try {
+      if (existing) {
+        const response = await fetch(`${API_BASE}/bookmarks/${existing.id}`, {
+          method: 'DELETE'
+        });
+        if (!response.ok) throw new Error('Failed to delete bookmark');
+      } else {
+        const response = await fetch(`${API_BASE}/bookmarks`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            type: 'query',
+            label: query.name,
+            connectionId: activeConnId,
+            savedQueryId: query.id
+          })
+        });
+        if (!response.ok) throw new Error('Failed to create bookmark');
+      }
+      await fetchBookmarks();
+    } catch (err: any) {
+      alert(err.message);
+    }
+  };
+
   const handleRunQuery = async () => {
     if (!activeConnId || !sql.trim()) return;
     setQueryExecuting(true);
@@ -213,7 +531,7 @@ function App() {
       const response = await fetch(`${API_BASE}/connections/${activeConnId}/query`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sql }),
+        body: JSON.stringify({ sql, database: selectedDatabase }),
       });
       
       const data = await response.json();
@@ -238,7 +556,7 @@ function App() {
       name: '',
       host: 'localhost',
       port: 55432,
-      database: 'pgworkbench_agent_test',
+      database: 'postgres',
       username: 'postgres',
       password: '',
       sslMode: 'disable'
@@ -254,7 +572,7 @@ function App() {
       name: conn.name,
       host: conn.host,
       port: conn.port,
-      database: conn.database,
+      database: conn.database || 'postgres',
       username: conn.username,
       password: '',
       sslMode: conn.sslMode
@@ -333,7 +651,6 @@ function App() {
 
     if (!formData.name.trim()) return setSubmitError('Connection Name is required');
     if (!formData.host.trim()) return setSubmitError('Host is required');
-    if (!formData.database.trim()) return setSubmitError('Database name is required');
     if (!formData.username.trim()) return setSubmitError('Username is required');
 
     const method = editingConn ? 'PUT' : 'POST';
@@ -393,12 +710,16 @@ function App() {
   const handleSelectConnection = (connId: string) => {
     setActiveConnId(connId);
     localStorage.setItem('pg-workbench-active-conn', connId);
+    // Reset tabs on connection switch
+    setTabs([{ id: 'query-editor', title: 'SQL Editor', type: 'query' }]);
+    setActiveTabId('query-editor');
+    setSelectedRow(null);
   };
 
   const activeConnection = connections.find(c => c.id === activeConnId);
 
   return (
-    <div className="min-h-screen bg-[#070a13] bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-indigo-950/20 via-[#070a13] to-[#070a13] text-slate-100 flex flex-col font-sans">
+    <div className="h-screen overflow-hidden bg-[#070a13] bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-indigo-950/20 via-[#070a13] to-[#070a13] text-slate-100 flex flex-col font-sans">
       
       {/* Header */}
       <header className="border-b border-slate-800/50 bg-[#080d1a]/70 backdrop-blur-md sticky top-0 z-40 px-6 py-3 flex items-center justify-between">
@@ -429,7 +750,7 @@ function App() {
           {activeConnection ? (
             <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900 border border-slate-800/80 text-xs font-mono text-emerald-400 shadow-sm shadow-emerald-500/5">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-              Active: {activeConnection.name} ({activeConnection.database})
+              Active: {activeConnection.name} ({selectedDatabase || 'postgres'})
             </div>
           ) : (
             <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900 border border-slate-800/80 text-xs font-mono text-slate-400">
@@ -521,10 +842,7 @@ function App() {
                         </span>
                       </div>
 
-                      <div className="flex items-center justify-between border-t border-slate-900/40 pt-1.5 mt-0.5">
-                        <span className="text-[9px] text-slate-500 font-mono truncate max-w-[100px]">
-                          db: {conn.database}
-                        </span>
+                      <div className="flex items-center justify-end border-t border-slate-900/40 pt-1.5 mt-0.5">
                         
                         <div className="flex items-center gap-1 opacity-20 group-hover:opacity-100 transition-opacity">
                           <button
@@ -561,21 +879,131 @@ function App() {
             </div>
           </div>
 
+          {/* Bookmarks Section */}
+          {activeConnId && bookmarks.length > 0 && (
+            <div className="border-t border-slate-800/60 pt-3 shrink-0">
+              <div className="flex items-center justify-between mb-2">
+                <h3 className="text-[10px] font-bold text-slate-500 tracking-wider uppercase flex items-center gap-1.5">
+                  <Bookmark className="h-3.5 w-3.5 text-indigo-400" /> Bookmarks
+                </h3>
+              </div>
+              <div className="space-y-1 max-h-[150px] overflow-y-auto custom-scrollbar text-xs font-mono select-none mb-3">
+                  {bookmarks
+                  .filter(b => b.connectionId === activeConnId)
+                  .map(b => {
+                    const isTable = b.type === 'table';
+                    return (
+                      <div 
+                        key={b.id}
+                        onClick={() => {
+                          if (isTable) {
+                            handleOpenTableTab(b.schemaName!, b.tableName!, undefined, b.databaseName || undefined);
+                          } else {
+                            const q = savedQueries.find(sq => sq.id === b.savedQueryId);
+                            if (q) {
+                              setSql(q.sql);
+                              setActiveTabId('query-editor');
+                            }
+                          }
+                        }}
+                        className="flex items-center justify-between py-1 px-1.5 hover:bg-slate-900/60 rounded-lg cursor-pointer text-slate-350 hover:text-white transition-colors animate-fade-in"
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {isTable ? (
+                            <span className="text-blue-400 text-[10px]" title="Table Bookmark">📁</span>
+                          ) : (
+                            <span className="text-amber-400 text-[10px]" title="Query Bookmark">⚡</span>
+                          )}
+                          <div className="flex flex-col min-w-0">
+                            <span className="truncate font-semibold text-slate-300 group-hover:text-white" title={b.label}>{b.label}</span>
+                            {isTable && b.databaseName && (
+                              <span className="text-[9px] text-slate-500 font-normal truncate">db: {b.databaseName}</span>
+                            )}
+                          </div>
+                        </div>
+                        <button
+                          onClick={async (e) => {
+                            e.stopPropagation();
+                            try {
+                              const response = await fetch(`${API_BASE}/bookmarks/${b.id}`, { method: 'DELETE' });
+                              if (!response.ok) throw new Error();
+                              await fetchBookmarks();
+                            } catch (err) {
+                              alert('Failed to remove bookmark');
+                            }
+                          }}
+                          className="p-0.5 text-slate-500 hover:text-red-400 rounded hover:bg-slate-955 shrink-0"
+                          title="Remove bookmark"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
+
           {/* Schema Explorer */}
           {activeConnId && (
-            <div className="border-t border-slate-800/60 pt-3 flex-1 flex flex-col min-h-0 overflow-hidden">
+            <div className="border-t border-slate-800/60 pt-3 flex-1 flex flex-col min-h-0 overflow-hidden animate-fade-in">
               <div className="flex items-center justify-between mb-2">
                 <h3 className="text-[10px] font-bold text-slate-500 tracking-wider uppercase flex items-center gap-1.5">
                   <LayoutGrid className="h-3.5 w-3.5 text-indigo-400" /> Schema Explorer
                 </h3>
                 <button 
-                  onClick={() => fetchSchemas(activeConnId)}
+                  onClick={() => {
+                    if (selectedDatabase) {
+                      fetchSchemas(activeConnId, selectedDatabase);
+                    } else {
+                      fetchDatabases(activeConnId);
+                    }
+                  }}
                   disabled={schemaLoading}
                   className="p-1 text-slate-500 hover:text-slate-300 rounded hover:bg-slate-900"
                   title="Refresh Explorer"
                 >
                   <RefreshCw className={`h-3 w-3 ${schemaLoading ? 'animate-spin' : ''}`} />
                 </button>
+              </div>
+
+              {/* Database selection dropdown */}
+              {databases.length > 0 && (
+                <div className="mb-2 shrink-0">
+                  <select
+                    value={selectedDatabase}
+                    onChange={(e) => handleDatabaseChange(e.target.value)}
+                    className="w-full bg-slate-900/60 border border-slate-800/80 focus:border-indigo-500/80 text-xs rounded-lg py-1.5 px-2.5 focus:outline-none text-indigo-300 transition-all font-mono"
+                  >
+                    {databases.map(dbName => (
+                      <option key={dbName} value={dbName} className="bg-[#070b13] text-slate-200">
+                        {dbName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {/* Filter tables text box */}
+              <div className="mb-3 shrink-0">
+                <div className="relative">
+                  <input
+                    type="text"
+                    placeholder="Filter tables..."
+                    value={tableFilterQuery}
+                    onChange={(e) => setTableFilterQuery(e.target.value)}
+                    className="w-full bg-slate-900/40 border border-slate-800/80 focus:border-indigo-500/80 text-[11px] rounded-lg py-1.5 pl-7 pr-6 text-slate-200 focus:outline-none transition-all font-mono"
+                  />
+                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500 text-xs pointer-events-none">🔍</span>
+                  {tableFilterQuery && (
+                    <button
+                      onClick={() => setTableFilterQuery('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 text-[10px]"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
               </div>
               
               {schemaLoading && schemas.length === 0 ? (
@@ -591,6 +1019,10 @@ function App() {
                     const isSchemaExpanded = !!expandedSchemas[schema];
                     const tables = tablesBySchema[schema] || [];
                     
+                    const filteredTables = tables.filter(table =>
+                      table.name.toLowerCase().includes(tableFilterQuery.toLowerCase())
+                    );
+                    
                     return (
                       <div key={schema} className="space-y-0.5">
                         {/* Schema Node */}
@@ -599,7 +1031,7 @@ function App() {
                             setExpandedSchemas(prev => {
                               const next = { ...prev, [schema]: !prev[schema] };
                               if (next[schema] && !tablesBySchema[schema]) {
-                                fetchTables(activeConnId, schema);
+                                fetchTables(activeConnId, schema, selectedDatabase);
                               }
                               return next;
                             });
@@ -615,10 +1047,12 @@ function App() {
                         {/* Tables List */}
                         {isSchemaExpanded && (
                           <div className="pl-3.5 border-l border-slate-800/80 ml-2 space-y-0.5">
-                            {tables.length === 0 ? (
-                              <div className="text-[10px] text-slate-600 italic py-0.5 px-2">No tables</div>
+                            {filteredTables.length === 0 ? (
+                              <div className="text-[10px] text-slate-600 italic py-0.5 px-2">
+                                {tables.length === 0 ? 'No tables' : 'No matching tables'}
+                              </div>
                             ) : (
-                              tables.map(table => {
+                              filteredTables.map(table => {
                                 const key = `${schema}.${table.name}`;
                                 const isTableExpanded = !!expandedTables[key];
                                 const columns = columnsByTable[key] || [];
@@ -626,22 +1060,32 @@ function App() {
                                 return (
                                   <div key={table.name} className="space-y-0.5">
                                     {/* Table Node */}
-                                    <div 
-                                      onClick={() => {
-                                        setExpandedTables(prev => {
-                                          const next = { ...prev, [key]: !prev[key] };
-                                          if (next[key] && !columnsByTable[key]) {
-                                            fetchColumns(activeConnId, schema, table.name);
-                                          }
-                                          return next;
-                                        });
-                                      }}
-                                      className="flex items-center gap-1.5 py-0.5 px-1.5 hover:bg-slate-950/60 rounded cursor-pointer text-slate-300 hover:text-slate-100 transition-colors"
-                                    >
-                                      <span className={`text-[8px] text-slate-500 transform transition-transform duration-100 w-2 text-center ${isTableExpanded ? 'rotate-90' : ''}`}>
-                                        ▶
-                                      </span>
-                                      <span className="truncate" title={table.name}>{table.name}</span>
+                                    <div className="flex items-center justify-between py-0.5 px-1.5 hover:bg-slate-955/60 rounded cursor-pointer text-slate-350 hover:text-slate-100 group/table-node animate-fade-in">
+                                      <div 
+                                        onClick={() => handleOpenTableTab(schema, table.name, undefined, selectedDatabase)}
+                                        className="flex-1 flex items-center gap-1.5 truncate"
+                                      >
+                                        <span className="truncate text-indigo-100 hover:text-white" title={table.name}>{table.name}</span>
+                                      </div>
+                                      
+                                      <button
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setExpandedTables(prev => {
+                                            const next = { ...prev, [key]: !prev[key] };
+                                            if (next[key] && !columnsByTable[key]) {
+                                              fetchColumns(activeConnId, schema, table.name, selectedDatabase);
+                                            }
+                                            return next;
+                                          });
+                                        }}
+                                        className="p-0.5 text-slate-500 hover:text-slate-300 shrink-0"
+                                        title="Show Columns"
+                                      >
+                                        <span className={`text-[8px] block transform transition-transform duration-100 w-2.5 text-center ${isTableExpanded ? 'rotate-90' : ''}`}>
+                                          ▶
+                                        </span>
+                                      </button>
                                     </div>
                                     
                                     {/* Columns List */}
@@ -687,236 +1131,435 @@ function App() {
         <main className="flex-1 flex flex-col min-h-0 bg-[#06080e] overflow-hidden">
           {activeConnection ? (
             <div className="flex-1 flex flex-col min-h-0">
-              {/* Toolbar */}
-              <div className="px-4 py-2 border-b border-slate-900 bg-[#080c16]/50 flex flex-wrap items-center justify-between gap-3 shrink-0">
-                <div className="flex items-center gap-3">
-                  <div className="flex items-center gap-1.5">
-                    <Terminal className="h-4 w-4 text-indigo-400" />
-                    <span className="text-xs font-bold text-slate-300">SQL Editor</span>
-                  </div>
-                  
-                  {/* Examples Template Dropdown */}
-                  <select 
-                    onChange={(e) => {
-                      if (e.target.value) {
-                        setSql(e.target.value);
-                        e.target.value = ''; // Reset select
-                      }
+              
+              {/* Tabs Bar */}
+              <div className="flex items-center bg-[#070b13] border-b border-slate-900/60 px-4 shrink-0 overflow-x-auto gap-0.5 select-none custom-scrollbar py-0.5">
+                {tabs.map(tab => (
+                  <div 
+                    key={tab.id}
+                    onClick={() => {
+                      setActiveTabId(tab.id);
+                      setSelectedRow(null); // Clear active row selections when switching tabs
                     }}
-                    className="bg-slate-900 text-xs text-slate-300 border border-slate-800 rounded px-2.5 py-1 focus:outline-none focus:border-indigo-500/50 cursor-pointer"
-                  >
-                    <option value="">-- Load Example Query --</option>
-                    {QUERY_TEMPLATES.map((t, idx) => (
-                      <option key={idx} value={t.sql}>{t.name}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => setSql('')}
-                    className="px-2.5 py-1 text-slate-400 hover:text-slate-200 hover:bg-slate-900 rounded border border-transparent text-xs font-semibold transition-all"
-                  >
-                    Clear
-                  </button>
-                  <button
-                    onClick={handleRunQuery}
-                    disabled={queryExecuting || !sql.trim()}
-                    className="px-4 py-1 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold rounded-lg text-xs flex items-center gap-1.5 transition-all shadow-md shadow-indigo-600/10"
-                    title="Execute SQL (Cmd+Enter)"
-                  >
-                    {queryExecuting ? (
-                      <RefreshCw className="h-3 w-3 animate-spin" />
-                    ) : (
-                      <Play className="h-3 w-3 fill-white" />
-                    )}
-                    Run Query
-                  </button>
-                </div>
-              </div>
-
-              {/* Code Editor Pane (Takes about 40% height) */}
-              <div className="h-[300px] lg:h-[320px] shrink-0 border-b border-slate-900 overflow-y-auto">
-                <CodeMirror
-                  value={sql}
-                  height="100%"
-                  theme="dark"
-                  extensions={[sqlLanguage()]}
-                  onChange={(val) => setSql(val)}
-                  onKeyDown={(e) => {
-                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                    onContextMenu={(e) => {
                       e.preventDefault();
-                      handleRunQuery();
-                    }
-                  }}
-                  className="text-sm font-mono h-full"
-                />
+                      setTabContextMenu({
+                        tabId: tab.id,
+                        x: e.clientX,
+                        y: e.clientY
+                      });
+                    }}
+                    className={`flex items-center gap-2 px-4 py-2.5 text-xs font-mono border-t-2 border-r border-slate-900/60 cursor-pointer select-none transition-all ${
+                      activeTabId === tab.id
+                        ? 'border-t-indigo-500 bg-[#06080e] text-white font-bold'
+                        : 'border-t-transparent bg-slate-950/20 text-slate-500 hover:text-slate-350'
+                    }`}
+                  >
+                    <span>{tab.title}</span>
+                    {tab.id !== 'query-editor' && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleCloseTab(tab.id);
+                        }}
+                        className="p-0.5 rounded hover:bg-slate-800 text-slate-600 hover:text-slate-300 transition-colors"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                ))}
               </div>
 
-              {/* Results & History Panel (Tabs) */}
-              <div className="flex-1 flex flex-col min-h-0 bg-[#05070c]">
-                {/* Tabs Selector */}
-                <div className="px-4 border-b border-slate-900 bg-[#070b13]/80 flex items-center justify-between shrink-0">
-                  <div className="flex gap-4">
-                    <button
-                      onClick={() => setActiveTab('results')}
-                      className={`py-2 text-xs font-bold border-b-2 px-1 transition-all ${
-                        activeTab === 'results' 
-                          ? 'border-indigo-500 text-white' 
-                          : 'border-transparent text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      Results
-                    </button>
-                    <button
-                      onClick={() => {
-                        setActiveTab('history');
-                        fetchQueryHistory();
-                      }}
-                      className={`py-2 text-xs font-bold border-b-2 px-1 transition-all flex items-center gap-1.5 ${
-                        activeTab === 'history' 
-                          ? 'border-indigo-500 text-white' 
-                          : 'border-transparent text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      <History className="h-3.5 w-3.5" /> History
-                    </button>
+              {/* Workspace Container */}
+              <div className="flex-1 flex min-h-0 relative overflow-hidden">
+                
+                {/* SQL Editor Tab View */}
+                <div className={`flex-1 flex flex-col min-h-0 min-w-0 ${activeTabId === 'query-editor' ? '' : 'hidden'}`}>
+                  {/* Toolbar */}
+                  <div className="px-4 py-2 border-b border-slate-900 bg-[#080c16]/50 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                    <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-1.5">
+                        <Terminal className="h-4 w-4 text-indigo-400" />
+                        <span className="text-xs font-bold text-slate-300">SQL Editor</span>
+                      </div>
+                      
+                      {/* Examples Template Dropdown */}
+                      <select 
+                        onChange={(e) => {
+                          if (e.target.value) {
+                            setSql(e.target.value);
+                            e.target.value = ''; // Reset select
+                          }
+                        }}
+                        className="bg-slate-900 text-xs text-slate-300 border border-slate-800 rounded px-2.5 py-1 focus:outline-none focus:border-indigo-500/50 cursor-pointer"
+                      >
+                        <option value="">-- Load Example Query --</option>
+                        {QUERY_TEMPLATES.map((t, idx) => (
+                          <option key={idx} value={t.sql}>{t.name}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => setSql('')}
+                        className="px-2.5 py-1 text-slate-400 hover:text-slate-200 hover:bg-slate-900 rounded border border-transparent text-xs font-semibold transition-all"
+                      >
+                        Clear
+                      </button>
+                      <button
+                        onClick={() => handleOpenSaveQueryModal()}
+                        disabled={!sql.trim()}
+                        className="px-3 py-1 bg-[#0e1424] hover:bg-slate-800 disabled:opacity-50 text-slate-300 rounded-lg border border-slate-800 text-xs font-semibold flex items-center gap-1.5 transition-all active:scale-95"
+                        title="Save current SQL query"
+                      >
+                        <Star className="h-3.5 w-3.5 text-amber-400" />
+                        Save Query
+                      </button>
+                      <button
+                        onClick={handleRunQuery}
+                        disabled={queryExecuting || !sql.trim()}
+                        className="px-4 py-1 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold rounded-lg text-xs flex items-center gap-1.5 transition-all shadow-md shadow-indigo-600/10"
+                        title="Execute SQL (Cmd+Enter)"
+                      >
+                        {queryExecuting ? (
+                          <RefreshCw className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Play className="h-3 w-3 fill-white" />
+                        )}
+                        Run Query
+                      </button>
+                    </div>
                   </div>
 
-                  {/* Quick stats on right of tab bar */}
-                  {activeTab === 'results' && queryResult && !queryResult.error && (
-                    <div className="text-[10px] font-mono text-slate-500 flex gap-4">
-                      <span>Rows: <strong className="text-slate-300 font-semibold">{queryResult.rowCount}</strong></span>
-                      <span>Time: <strong className="text-slate-300 font-semibold">{queryResult.durationMs}ms</strong></span>
-                    </div>
-                  )}
-                </div>
+                  {/* Code Editor Pane (Takes about 40% height) */}
+                  <div className="h-[300px] lg:h-[320px] shrink-0 border-b border-slate-900 overflow-y-auto">
+                    <CodeMirror
+                      value={sql}
+                      height="100%"
+                      theme="dark"
+                      extensions={[sqlLanguage()]}
+                      onChange={(val) => setSql(val)}
+                      onKeyDown={(e) => {
+                        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                          e.preventDefault();
+                          handleRunQuery();
+                        }
+                      }}
+                      className="text-sm font-mono h-full"
+                    />
+                  </div>
 
-                {/* Tab content area */}
-                <div className="flex-1 overflow-auto min-h-0 relative">
-                  {activeTab === 'results' ? (
-                    queryExecuting ? (
-                      <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#05070c]/50 backdrop-blur-sm z-10">
-                        <RefreshCw className="h-8 w-8 text-indigo-400 animate-spin mb-2" />
-                        <p className="text-xs text-indigo-300 font-mono">Running transaction queries...</p>
+                  {/* Results & History Panel (Tabs) */}
+                  <div className="flex-1 flex flex-col min-h-0 bg-[#05070c]">
+                    {/* Tabs Selector */}
+                    <div className="px-4 border-b border-slate-900 bg-[#070b13]/80 flex items-center justify-between shrink-0">
+                      <div className="flex gap-4">
+                        <button
+                          onClick={() => setActiveTab('results')}
+                          className={`py-2 text-xs font-bold border-b-2 px-1 transition-all ${
+                            activeTab === 'results' 
+                              ? 'border-indigo-500 text-white' 
+                              : 'border-transparent text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          Results
+                        </button>
+                        <button
+                          onClick={() => {
+                            setActiveTab('history');
+                            fetchQueryHistory();
+                          }}
+                          className={`py-2 text-xs font-bold border-b-2 px-1 transition-all flex items-center gap-1.5 ${
+                            activeTab === 'history' 
+                              ? 'border-indigo-500 text-white' 
+                              : 'border-transparent text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          <History className="h-3.5 w-3.5" /> History
+                        </button>
+                        <button
+                          onClick={() => {
+                            setActiveTab('saved-queries');
+                            fetchSavedQueries();
+                          }}
+                          className={`py-2 text-xs font-bold border-b-2 px-1 transition-all flex items-center gap-1.5 ${
+                            activeTab === 'saved-queries' 
+                              ? 'border-indigo-500 text-white' 
+                              : 'border-transparent text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          <FileText className="h-3.5 w-3.5 text-indigo-400" /> Saved Queries
+                        </button>
                       </div>
-                    ) : queryResult ? (
-                      queryResult.error ? (
-                        <div className="p-5">
-                          <div className="rounded-xl border border-red-900/30 bg-red-950/20 p-4 text-xs font-mono text-red-400 space-y-2 max-w-3xl">
-                            <div className="flex items-center gap-2 font-semibold">
-                              <AlertCircle className="h-4.5 w-4.5" />
-                              <span>Database query error:</span>
-                            </div>
-                            <pre className="whitespace-pre-wrap pl-6 text-red-300 leading-relaxed font-sans">{queryResult.error}</pre>
-                          </div>
-                        </div>
-                      ) : queryResult.rows.length === 0 ? (
-                        <div className="h-full flex items-center justify-center p-6 text-center text-slate-500 font-mono text-xs">
-                          <CheckCircle2 className="h-5 w-5 text-emerald-400 mx-auto mb-1.5" />
-                          Query completed successfully. No rows returned.
-                        </div>
-                      ) : (
-                        // Results Table Grid
-                        <div className="h-full w-full overflow-auto p-1">
-                          <table className="w-full text-left border-collapse text-xs font-mono select-text relative">
-                            <thead>
-                              <tr className="border-b border-slate-800 bg-[#080d17] sticky top-0 z-10">
-                                <th className="py-2.5 px-3 text-slate-500 font-bold border-r border-slate-900/60 w-12 text-center">#</th>
-                                {queryResult.fields.map((field, idx) => (
-                                  <th key={idx} className="py-2.5 px-3 text-slate-300 font-bold border-r border-slate-900/60 font-semibold">
-                                    {field.name}
-                                  </th>
-                                ))}
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {queryResult.rows.map((row, rowIdx) => (
-                                <tr key={rowIdx} className="border-b border-slate-900/40 hover:bg-slate-900/30 transition-colors">
-                                  <td className="py-2 px-3 text-slate-600 text-center border-r border-slate-900/20 select-none bg-slate-950/20">
-                                    {rowIdx + 1}
-                                  </td>
-                                  {queryResult.fields.map((field, colIdx) => {
-                                    const val = row[field.name];
-                                    let displayVal = '';
-                                    if (val === null) displayVal = 'NULL';
-                                    else if (typeof val === 'object') displayVal = JSON.stringify(val);
-                                    else displayVal = String(val);
-                                    
-                                    const isNull = val === null;
-                                    
-                                    return (
-                                      <td key={colIdx} className="py-2 px-3 border-r border-slate-900/20 max-w-sm truncate whitespace-nowrap">
-                                        <span className={isNull ? 'text-slate-600 italic font-semibold' : 'text-slate-300'} title={displayVal}>
-                                          {displayVal}
-                                        </span>
-                                      </td>
-                                    );
-                                  })}
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      )
-                    ) : (
-                      <div className="h-full flex flex-col items-center justify-center p-8 text-center text-slate-500 space-y-2">
-                        <Terminal className="h-8 w-8 text-slate-600" />
-                        <div className="space-y-1">
-                          <h4 className="text-xs font-bold text-slate-400">Ready to execute</h4>
-                          <p className="text-[11px] max-w-xs leading-normal">
-                            Enter a query in the editor and click Run, or select one of the templates above.
-                          </p>
-                        </div>
-                      </div>
-                    )
-                  ) : (
-                    // Query History Panel
-                    <div className="p-4 space-y-2 font-mono text-xs max-w-5xl">
-                      <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-3">Recent Executions</h3>
-                      {queryHistory.length === 0 ? (
-                        <div className="text-center py-8 text-slate-600 italic">No query history records found.</div>
-                      ) : (
-                        <div className="space-y-2">
-                          {queryHistory.map((h) => {
-                            const isErr = h.status === 'error';
-                            return (
-                              <div 
-                                key={h.id}
-                                onClick={() => setSql(h.sql)}
-                                className="group p-3 rounded-xl border border-slate-900/60 bg-slate-950/20 hover:border-slate-800 hover:bg-slate-900/20 cursor-pointer transition-all flex items-start justify-between gap-4"
-                                title="Click to copy SQL query into editor"
-                              >
-                                <div className="space-y-1.5 min-w-0 flex-1">
-                                  <pre className="text-slate-300 font-mono text-[11px] truncate max-w-2xl bg-slate-900/30 p-1.5 rounded-lg border border-slate-900">{h.sql}</pre>
-                                  <div className="flex flex-wrap items-center gap-3 text-[10px] text-slate-500 font-mono">
-                                    <span className="flex items-center gap-1">
-                                      <FileText className="h-3 w-3" />
-                                      {new Date(h.createdAt).toLocaleTimeString()}
-                                    </span>
-                                    {h.durationMs !== null && (
-                                      <span>Duration: {h.durationMs}ms</span>
-                                    )}
-                                    {h.rowCount !== null && (
-                                      <span>Rows: {h.rowCount}</span>
-                                    )}
-                                  </div>
-                                </div>
-                                <span className={`shrink-0 px-2 py-0.5 rounded text-[9px] font-bold ${
-                                  isErr 
-                                    ? 'bg-red-950/30 text-red-400 border border-red-900/20' 
-                                    : 'bg-emerald-950/30 text-emerald-400 border border-emerald-900/20'
-                                }`}>
-                                  {h.status.toUpperCase()}
-                                </span>
-                              </div>
-                            );
-                          })}
+
+                      {/* Quick stats on right of tab bar */}
+                      {activeTab === 'results' && queryResult && !queryResult.error && (
+                        <div className="text-[10px] font-mono text-slate-500 flex gap-4">
+                          <span>Rows: <strong className="text-slate-300 font-semibold">{queryResult.rowCount}</strong></span>
+                          <span>Time: <strong className="text-slate-300 font-semibold">{queryResult.durationMs}ms</strong></span>
                         </div>
                       )}
                     </div>
-                  )}
+
+                    {/* Tab content area */}
+                    <div className="flex-1 overflow-auto min-h-0 relative">
+                      {activeTab === 'results' ? (
+                        queryExecuting ? (
+                          <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#05070c]/50 backdrop-blur-sm z-10">
+                            <RefreshCw className="h-8 w-8 text-indigo-400 animate-spin mb-2" />
+                            <p className="text-xs text-indigo-300 font-mono">Running transaction queries...</p>
+                          </div>
+                        ) : queryResult ? (
+                          queryResult.error ? (
+                            <div className="p-5">
+                              <div className="rounded-xl border border-red-900/30 bg-red-950/20 p-4 text-xs font-mono text-red-400 space-y-2 max-w-3xl">
+                                <div className="flex items-center gap-2 font-semibold">
+                                  <AlertCircle className="h-4.5 w-4.5" />
+                                  <span>Database query error:</span>
+                                </div>
+                                <pre className="whitespace-pre-wrap pl-6 text-red-300 leading-relaxed font-sans">{queryResult.error}</pre>
+                              </div>
+                            </div>
+                          ) : queryResult.rows.length === 0 ? (
+                            <div className="h-full flex items-center justify-center p-6 text-center text-slate-500 font-mono text-xs">
+                              <CheckCircle2 className="h-5 w-5 text-emerald-400 mx-auto mb-1.5" />
+                              Query completed successfully. No rows returned.
+                            </div>
+                          ) : (
+                            // Results Table Grid
+                            <div className="h-full w-full overflow-auto p-1 custom-scrollbar">
+                              <table className="min-w-full text-left border-collapse text-xs font-mono select-text relative">
+                                <thead>
+                                  <tr className="border-b border-slate-800 bg-[#080d17] sticky top-0 z-10">
+                                    <th className="py-2.5 px-3 text-slate-500 font-bold border-r border-slate-900/60 w-12 text-center whitespace-nowrap">#</th>
+                                    {queryResult.fields.map((field, idx) => (
+                                      <th key={idx} className="py-2.5 px-3 text-slate-300 font-bold border-r border-slate-900/60 font-semibold whitespace-nowrap">
+                                        {field.name}
+                                      </th>
+                                    ))}
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {queryResult.rows.map((row, rowIdx) => (
+                                    <tr 
+                                      key={rowIdx} 
+                                      onClick={() => setSelectedRow(row)}
+                                      className="border-b border-slate-900/40 hover:bg-slate-900/30 transition-colors cursor-pointer"
+                                    >
+                                      <td className="py-2 px-3 text-slate-600 text-center border-r border-slate-900/20 select-none bg-slate-950/20">
+                                        {rowIdx + 1}
+                                      </td>
+                                      {queryResult.fields.map((field, colIdx) => {
+                                        const val = row[field.name];
+                                        let displayVal = '';
+                                        if (val === null) displayVal = 'NULL';
+                                        else if (typeof val === 'object') displayVal = JSON.stringify(val);
+                                        else displayVal = String(val);
+                                        
+                                        const isNull = val === null;
+                                        
+                                        return (
+                                          <td key={colIdx} className="py-2 px-3 border-r border-slate-900/20 max-w-sm truncate whitespace-nowrap">
+                                            <span className={isNull ? 'text-slate-600 italic font-semibold' : 'text-slate-300'} title={displayVal}>
+                                              {displayVal}
+                                            </span>
+                                          </td>
+                                        );
+                                      })}
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          )
+                        ) : (
+                          <div className="h-full flex flex-col items-center justify-center p-8 text-center text-slate-500 space-y-2">
+                            <Terminal className="h-8 w-8 text-slate-600" />
+                            <div className="space-y-1">
+                              <h4 className="text-xs font-bold text-slate-400">Ready to execute</h4>
+                              <p className="text-[11px] max-w-xs leading-normal">
+                                Enter a query in the editor and click Run, or select one of the templates above.
+                              </p>
+                            </div>
+                          </div>
+                        )
+                      ) : activeTab === 'history' ? (
+                        // Query History Panel
+                        <div className="p-4 space-y-2 font-mono text-xs max-w-5xl">
+                          <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-3">Recent Executions</h3>
+                          {queryHistory.length === 0 ? (
+                            <div className="text-center py-8 text-slate-600 italic">No query history records found.</div>
+                          ) : (
+                            <div className="space-y-2">
+                              {queryHistory.map((h) => {
+                                const isErr = h.status === 'error';
+                                return (
+                                  <div 
+                                    key={h.id}
+                                    onClick={() => setSql(h.sql)}
+                                    className="group p-3 rounded-xl border border-slate-900/60 bg-slate-950/20 hover:border-slate-800 hover:bg-slate-900/20 cursor-pointer transition-all flex items-start justify-between gap-4"
+                                    title="Click to copy SQL query into editor"
+                                  >
+                                    <div className="space-y-1.5 min-w-0 flex-1">
+                                      <pre className="text-slate-300 font-mono text-[11px] truncate max-w-2xl bg-slate-900/30 p-1.5 rounded-lg border border-slate-900">{h.sql}</pre>
+                                      <div className="flex flex-wrap items-center gap-3 text-[10px] text-slate-500 font-mono">
+                                        <span className="flex items-center gap-1">
+                                          <FileText className="h-3 w-3" />
+                                          {new Date(h.createdAt).toLocaleTimeString()}
+                                        </span>
+                                        {h.durationMs !== null && (
+                                          <span>Duration: {h.durationMs}ms</span>
+                                        )}
+                                        {h.rowCount !== null && (
+                                          <span>Rows: {h.rowCount}</span>
+                                        )}
+                                      </div>
+                                    </div>
+                                    <span className={`shrink-0 px-2 py-0.5 rounded text-[9px] font-bold ${
+                                      isErr 
+                                        ? 'bg-red-950/30 text-red-400 border border-red-900/20' 
+                                        : 'bg-emerald-950/30 text-emerald-400 border border-emerald-900/20'
+                                    }`}>
+                                      {h.status.toUpperCase()}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="p-4 space-y-2 font-mono text-xs max-w-5xl">
+                          <div className="flex items-center justify-between mb-3">
+                            <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Saved Queries</h3>
+                          </div>
+                          {savedQueries.length === 0 ? (
+                            <div className="text-center py-8 text-slate-600 italic">No saved queries found. Use "Save Query" to save one.</div>
+                          ) : (
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                              {savedQueries.map((q) => {
+                                const isBookmarked = bookmarks.some(b => b.type === 'query' && b.savedQueryId === q.id);
+                                return (
+                                  <div 
+                                    key={q.id}
+                                    onClick={() => setSql(q.sql)}
+                                    className="group p-3 rounded-xl border border-slate-900/60 bg-slate-950/20 hover:border-slate-800 hover:bg-slate-900/20 cursor-pointer transition-all flex flex-col justify-between gap-3 relative"
+                                    title="Click to copy SQL query into editor"
+                                  >
+                                    <div className="space-y-1.5">
+                                      <div className="flex items-start justify-between gap-2">
+                                        <div className="min-w-0 flex-1">
+                                          <h4 className="text-xs font-bold text-slate-200 truncate group-hover:text-indigo-300 transition-colors">
+                                            {q.name}
+                                          </h4>
+                                          {q.description && (
+                                            <p className="text-[10px] text-slate-500 truncate mt-0.5 font-sans leading-normal">{q.description}</p>
+                                          )}
+                                        </div>
+                                        <div className="flex items-center gap-1 shrink-0">
+                                          <button
+                                            onClick={(e) => handleToggleFavoriteQuery(q, e)}
+                                            className="p-1 text-slate-500 hover:text-amber-400 rounded hover:bg-slate-900 transition-colors"
+                                            title={q.isFavorite ? 'Unfavorite' : 'Favorite'}
+                                          >
+                                            <Star className={`h-3.5 w-3.5 ${q.isFavorite ? 'text-amber-400 fill-amber-400' : ''}`} />
+                                          </button>
+                                          <button
+                                            onClick={(e) => handleToggleQueryBookmark(q, e)}
+                                            className="p-1 text-slate-500 hover:text-indigo-400 rounded hover:bg-slate-900 transition-colors"
+                                            title={isBookmarked ? 'Remove Bookmark' : 'Add Bookmark'}
+                                          >
+                                            <Bookmark className={`h-3.5 w-3.5 ${isBookmarked ? 'text-indigo-400 fill-indigo-400' : ''}`} />
+                                          </button>
+                                        </div>
+                                      </div>
+                                      
+                                      <pre className="text-slate-350 font-mono text-[10px] truncate max-w-full bg-slate-900/30 p-1.5 rounded border border-slate-900/60">{q.sql}</pre>
+                                      
+                                      {q.tags && q.tags.length > 0 && (
+                                        <div className="flex flex-wrap gap-1 mt-1">
+                                          {q.tags.map(tag => (
+                                            <span key={tag} className="text-[8px] bg-slate-900/80 text-slate-400 px-1.5 py-0.5 rounded-full border border-slate-800/60 font-sans">
+                                              {tag}
+                                            </span>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </div>
+
+                                    <div className="flex items-center justify-between border-t border-slate-900/40 pt-2 text-[9px] text-slate-500">
+                                      <span>Updated: {new Date(q.updatedAt).toLocaleDateString()}</span>
+                                      
+                                      <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                        <button
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleOpenSaveQueryModal(q);
+                                          }}
+                                          className="p-1 bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-200 rounded border border-slate-800"
+                                          title="Edit details"
+                                        >
+                                          <Edit3 className="h-3 w-3" />
+                                        </button>
+                                        <button
+                                          onClick={(e) => handleDeleteSavedQuery(q.id, e)}
+                                          className="p-1 bg-slate-900 hover:bg-red-950 hover:text-red-400 text-slate-400 rounded border border-slate-800"
+                                          title="Delete"
+                                        >
+                                          <Trash2 className="h-3 w-3" />
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 </div>
+
+                {/* Table Browser Tabs Views */}
+                {tabs.map(tab => {
+                  if (tab.type !== 'table') return null;
+                  const tabDb = tab.databaseName || selectedDatabase;
+                  const isBookmarked = bookmarks.some(
+                    b => b.type === 'table' && 
+                         b.connectionId === activeConnId && 
+                         b.databaseName === tabDb &&
+                         b.schemaName === tab.schemaName && 
+                         b.tableName === tab.tableName
+                  );
+                  return (
+                    <div key={tab.id} className={`flex-1 flex min-h-0 min-w-0 ${activeTabId === tab.id ? '' : 'hidden'}`}>
+                      <TableBrowser 
+                        connectionId={activeConnId!} 
+                        databaseName={tabDb}
+                        schema={tab.schemaName!} 
+                        table={tab.tableName!} 
+                        onOpenForeignTable={handleOpenForeignTable}
+                        onSelectRow={setSelectedRow}
+                        initialFilters={tableInitialFilters[tab.id] || []}
+                        clearInitialFilters={() => {
+                          setTableInitialFilters(prev => {
+                            const copy = { ...prev };
+                            delete copy[tab.id];
+                            return copy;
+                          });
+                        }}
+                        isBookmarked={isBookmarked}
+                        onToggleBookmark={() => handleToggleTableBookmark(tab.schemaName!, tab.tableName!, tabDb)}
+                      />
+                    </div>
+                  );
+                })}
+
+                {/* Collapsible JSON Sidebar */}
+                <JsonSidebar rowData={selectedRow} onClose={() => setSelectedRow(null)} />
               </div>
             </div>
           ) : (
@@ -1022,19 +1665,7 @@ function App() {
                 </div>
               </div>
 
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                  Database *
-                </label>
-                <input 
-                  type="text" 
-                  name="database" 
-                  value={formData.database} 
-                  onChange={handleFormChange}
-                  required
-                  className="w-full bg-slate-900/50 border border-slate-800/80 focus:border-indigo-500/80 text-sm rounded-xl py-2 px-3 focus:outline-none transition-all"
-                />
-              </div>
+
 
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1">
@@ -1134,6 +1765,83 @@ function App() {
         </div>
       )}
 
+      {/* Save Query Modal */}
+      {showSaveQueryModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm transition-all animate-fade-in">
+          <div className="w-full max-w-md overflow-hidden rounded-3xl border border-slate-800 bg-[#080d1a]/95 shadow-2xl relative">
+            {/* Modal Header */}
+            <div className="border-b border-slate-800/80 px-6 py-4 flex items-center justify-between">
+              <h3 className="text-lg font-bold text-white flex items-center gap-2">
+                <FileText className="h-5 w-5 text-indigo-400" />
+                {editingQuery ? 'Edit Saved Query' : 'Save SQL Query'}
+              </h3>
+              <button
+                onClick={() => setShowSaveQueryModal(false)}
+                className="p-1.5 hover:bg-slate-800/80 text-slate-400 hover:text-slate-200 rounded-xl transition-all"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <form onSubmit={handleSaveQuery}>
+              <div className="p-6 space-y-4">
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Query Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={queryFormData.name}
+                    onChange={e => setQueryFormData(prev => ({ ...prev, name: e.target.value }))}
+                    placeholder="e.g. Monthly Active Users"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 px-3.5 text-sm text-slate-200 focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Description</label>
+                  <textarea
+                    value={queryFormData.description}
+                    onChange={e => setQueryFormData(prev => ({ ...prev, description: e.target.value }))}
+                    placeholder="What does this query retrieve?"
+                    rows={3}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 px-3.5 text-sm text-slate-200 focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Tags (comma-separated)</label>
+                  <input
+                    type="text"
+                    value={queryFormData.tags}
+                    onChange={e => setQueryFormData(prev => ({ ...prev, tags: e.target.value }))}
+                    placeholder="e.g. reporting, users"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 px-3.5 text-sm text-slate-200 focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+              </div>
+
+              {/* Modal Footer */}
+              <div className="border-t border-slate-800/80 px-6 py-4 bg-[#080c16]/30 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowSaveQueryModal(false)}
+                  className="py-2 px-4 bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-350 font-semibold rounded-xl text-xs transition-all"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="py-2 px-5 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-xl text-xs shadow-lg shadow-indigo-600/10 transition-all"
+                >
+                  {editingQuery ? 'Update Query' : 'Save Query'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Footer */}
       <footer className="border-t border-slate-800/30 bg-[#080d1a]/30 px-6 py-3 flex flex-col md:flex-row items-center justify-between gap-4 text-xs text-slate-500 mt-auto">
         <p>© 2026 pg-workbench. Local MVP Environment.</p>
@@ -1146,6 +1854,802 @@ function App() {
           </span>
         </div>
       </footer>
+
+      {tabContextMenu && (
+        <>
+          {/* Transparent backdrop to close the menu on click */}
+          <div 
+            className="fixed inset-0 z-50 cursor-default"
+            onClick={() => setTabContextMenu(null)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setTabContextMenu(null);
+            }}
+          />
+          <div 
+            className="fixed bg-slate-955/95 border border-slate-800/80 rounded-xl py-1 w-44 shadow-2xl z-50 text-xs font-mono animate-fade-in backdrop-blur-sm"
+            style={{ left: tabContextMenu.x, top: tabContextMenu.y }}
+          >
+            <button
+              onClick={() => {
+                handleCloseOtherTabs(tabContextMenu.tabId);
+                setTabContextMenu(null);
+              }}
+              className="w-full text-left px-3 py-2 text-slate-300 hover:text-white hover:bg-[#6366f1]/20 transition-colors flex items-center gap-2"
+            >
+              <span>❌</span> Close Other Tabs
+            </button>
+            <button
+              onClick={() => {
+                handleCloseTab(tabContextMenu.tabId);
+                setTabContextMenu(null);
+              }}
+              className="w-full text-left px-3 py-2 text-slate-400 hover:text-white hover:bg-slate-900 transition-colors flex items-center gap-2 border-t border-slate-900/60"
+            >
+              <span>✕</span> Close Tab
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// TableBrowser, JsonSidebar, JsonViewer, and JsonTreeNode Components
+
+interface FilterItem {
+  id: string;
+  column: string;
+  operator: string;
+  value: string;
+}
+
+interface TableBrowserProps {
+  connectionId: string;
+  databaseName?: string;
+  schema: string;
+  table: string;
+  onOpenForeignTable: (schema: string, table: string, column: string, value: string) => void;
+  onSelectRow: (row: any) => void;
+  initialFilters: any[];
+  clearInitialFilters: () => void;
+  isBookmarked: boolean;
+  onToggleBookmark: () => void;
+}
+
+function TableBrowser({
+  connectionId,
+  databaseName,
+  schema,
+  table,
+  onOpenForeignTable,
+  onSelectRow,
+  initialFilters,
+  clearInitialFilters,
+  isBookmarked,
+  onToggleBookmark
+}: TableBrowserProps) {
+  const [rows, setRows] = useState<any[]>([]);
+  const [fields, setFields] = useState<any[]>([]);
+  const [columns, setColumns] = useState<ColumnMetadata[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [limit, setLimit] = useState(100);
+  const [offset, setOffset] = useState(0);
+  const [sortBy, setSortBy] = useState<string | null>(null);
+  const [sortDir, setSortDir] = useState<'ASC' | 'DESC'>('ASC');
+  const [filters, setFilters] = useState<FilterItem[]>([]);
+
+  // Filter form states
+  const [showFilterForm, setShowFilterForm] = useState(false);
+  const [filterCol, setFilterCol] = useState('');
+  const [filterOp, setFilterOp] = useState('=');
+  const [filterVal, setFilterVal] = useState('');
+  const [hiddenColumns, setHiddenColumns] = useState<string[]>([]);
+  const [showColumnDropdown, setShowColumnDropdown] = useState(false);
+
+  // Fetch columns metadata & load visibility settings
+  useEffect(() => {
+    const fetchTableColumns = async () => {
+      try {
+        const dbParam = databaseName ? `?database=${encodeURIComponent(databaseName)}` : '';
+        const res = await fetch(`${API_BASE}/connections/${connectionId}/schemas/${schema}/tables/${table}/columns${dbParam}`);
+        if (!res.ok) throw new Error('Failed to fetch column metadata');
+        const data = await res.json();
+        setColumns(data);
+        if (data.length > 0) {
+          setFilterCol(data[0].name);
+        }
+      } catch (err) {
+        console.error('Error fetching table columns:', err);
+      }
+    };
+    fetchTableColumns();
+
+    const loadColumnSettings = async () => {
+      try {
+        const key = `column_visibility:${connectionId}:${schema}:${table}`;
+        const res = await fetch(`${API_BASE}/settings/${key}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (data.value && Array.isArray(data.value)) {
+            setHiddenColumns(data.value);
+          } else {
+            setHiddenColumns([]);
+          }
+        }
+      } catch (err) {
+        console.error('Error loading column visibility settings:', err);
+      }
+    };
+    loadColumnSettings();
+
+    // Reset offset, sorting, filters when table changes
+    setOffset(0);
+    setSortBy(null);
+    setSortDir('ASC');
+    setFilters([]);
+    setShowFilterForm(false);
+    setShowColumnDropdown(false);
+  }, [connectionId, schema, table, databaseName]);
+
+  const saveColumnSettings = async (updatedHidden: string[]) => {
+    try {
+      const key = `column_visibility:${connectionId}:${schema}:${table}`;
+      await fetch(`${API_BASE}/settings/${key}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value: updatedHidden })
+      });
+    } catch (err) {
+      console.error('Error saving column settings:', err);
+    }
+  };
+
+  const toggleColumnVisibility = (colName: string) => {
+    const isHidden = hiddenColumns.includes(colName);
+    let nextHidden: string[];
+    if (isHidden) {
+      nextHidden = hiddenColumns.filter(c => c !== colName);
+    } else {
+      nextHidden = [...hiddenColumns, colName];
+    }
+    setHiddenColumns(nextHidden);
+    saveColumnSettings(nextHidden);
+  };
+
+  // Handle initial filter changes (foreign key navigation)
+  useEffect(() => {
+    if (initialFilters && initialFilters.length > 0) {
+      const newFilters = initialFilters.map((f: any) => ({
+        id: Math.random().toString(36).substring(2, 9),
+        column: f.column,
+        operator: f.operator,
+        value: f.value
+      }));
+      setFilters(newFilters);
+      setOffset(0);
+      clearInitialFilters();
+    }
+  }, [initialFilters, schema, table]);
+
+  // Fetch row data
+  const fetchData = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const filterQueryParam = JSON.stringify(
+        filters.map(f => ({ column: f.column, operator: f.operator, value: f.value }))
+      );
+      
+      let url = `${API_BASE}/connections/${connectionId}/table-rows?schema=${encodeURIComponent(schema)}&table=${encodeURIComponent(table)}&limit=${limit}&offset=${offset}`;
+      if (databaseName) {
+        url += `&database=${encodeURIComponent(databaseName)}`;
+      }
+      if (sortBy) {
+        url += `&sortBy=${encodeURIComponent(sortBy)}&sortDir=${sortDir}`;
+      }
+      if (filters.length > 0) {
+        url += `&filters=${encodeURIComponent(filterQueryParam)}`;
+      }
+
+      const res = await fetch(url);
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to load table rows');
+      }
+      setRows(data.rows);
+      setFields(data.fields);
+      setTotal(data.total);
+    } catch (err: any) {
+      setError(err.message || 'Error loading table data');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchData();
+  }, [connectionId, schema, table, limit, offset, sortBy, sortDir, filters, databaseName]);
+
+  const handleSort = (colName: string) => {
+    if (sortBy === colName) {
+      if (sortDir === 'ASC') {
+        setSortDir('DESC');
+      } else {
+        setSortBy(null);
+        setSortDir('ASC');
+      }
+    } else {
+      setSortBy(colName);
+      setSortDir('ASC');
+    }
+    setOffset(0);
+  };
+
+  const handleAddFilter = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!filterCol) return;
+    const newFilter: FilterItem = {
+      id: Math.random().toString(36).substring(2, 9),
+      column: filterCol,
+      operator: filterOp,
+      value: filterOp === 'IS NULL' || filterOp === 'IS NOT NULL' ? '' : filterVal
+    };
+    setFilters(prev => [...prev, newFilter]);
+    setOffset(0);
+    setFilterVal('');
+    setShowFilterForm(false);
+  };
+
+  const pageCount = Math.ceil(total / limit);
+  const currentPage = Math.floor(offset / limit) + 1;
+
+  const handlePrevPage = () => {
+    if (offset > 0) {
+      setOffset(prev => Math.max(0, prev - limit));
+    }
+  };
+
+  const handleNextPage = () => {
+    if (offset + limit < total) {
+      setOffset(prev => prev + limit);
+    }
+  };
+
+  return (
+    <div className="flex-1 flex flex-col min-h-0 min-w-0 bg-[#05070c]">
+      
+      {/* Table Browser Toolbar */}
+      <div className="relative z-30 px-4 py-2.5 border-b border-slate-900 bg-[#080c16]/30 flex flex-wrap items-center justify-between gap-4 shrink-0">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-1">
+            <span className="text-slate-400 font-bold text-xs">{schema}.</span>
+            <span className="text-white font-bold text-xs">{table}</span>
+            <button
+              onClick={onToggleBookmark}
+              className={`p-1 rounded transition-colors ml-1 ${
+                isBookmarked 
+                  ? 'text-amber-400 hover:text-amber-350' 
+                  : 'text-slate-500 hover:text-slate-350'
+              }`}
+              title={isBookmarked ? 'Remove Bookmark' : 'Bookmark Table'}
+            >
+              <Star className={`h-3.5 w-3.5 ${isBookmarked ? 'fill-amber-400' : ''}`} />
+            </button>
+          </div>
+
+          {/* Add Filter Button */}
+          <div className="relative">
+            <button
+              onClick={() => {
+                setShowFilterForm(!showFilterForm);
+                setShowColumnDropdown(false);
+              }}
+              className="py-1 px-2.5 bg-[#0e1424] hover:bg-slate-800 text-slate-300 rounded-lg border border-slate-800 text-xs font-semibold flex items-center gap-1.5 transition-all active:scale-95"
+            >
+              <Filter className="h-3.5 w-3.5 text-indigo-400" />
+              Filter
+            </button>
+
+            {showFilterForm && (
+              <form 
+                onSubmit={handleAddFilter}
+                className="absolute left-0 mt-2 z-35 w-72 p-4 rounded-2xl border border-slate-800 bg-[#080d1a] shadow-2xl space-y-3"
+              >
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Column</label>
+                  <select
+                    value={filterCol}
+                    onChange={e => setFilterCol(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl py-1.5 px-2.5 text-xs text-slate-350 focus:outline-none focus:border-indigo-500"
+                  >
+                    {columns.map(c => (
+                      <option key={c.name} value={c.name}>{c.name}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Operator</label>
+                  <select
+                    value={filterOp}
+                    onChange={e => setFilterOp(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl py-1.5 px-2.5 text-xs text-slate-355 focus:outline-none focus:border-indigo-500"
+                  >
+                    <option value="=">=</option>
+                    <option value="!=">!=</option>
+                    <option value=">">&gt;</option>
+                    <option value="<">&lt;</option>
+                    <option value=">=">&gt;=</option>
+                    <option value="<=">&lt;=</option>
+                    <option value="LIKE">LIKE (case-sensitive)</option>
+                    <option value="ILIKE">ILIKE (case-insensitive)</option>
+                    <option value="IS NULL">IS NULL</option>
+                    <option value="IS NOT NULL">IS NOT NULL</option>
+                    <option value="IN">IN (comma-separated)</option>
+                  </select>
+                </div>
+
+                {filterOp !== 'IS NULL' && filterOp !== 'IS NOT NULL' && (
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Value</label>
+                    <input
+                      type="text"
+                      value={filterVal}
+                      onChange={e => setFilterVal(e.target.value)}
+                      placeholder={filterOp === 'IN' ? 'e.g. admin, member' : 'Value'}
+                      required
+                      className="w-full bg-slate-955 border border-slate-800 rounded-xl py-1.5 px-2.5 text-xs text-slate-300 focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 border-t border-slate-900 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowFilterForm(false)}
+                    className="py-1 px-2.5 bg-slate-950 hover:bg-slate-900 text-slate-400 rounded-lg text-[11px] transition-colors"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="py-1 px-3 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-lg text-[11px] transition-colors"
+                  >
+                    Apply Filter
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+
+          {/* Columns Visibility Dropdown */}
+          <div className="relative">
+            <button
+              onClick={() => {
+                setShowColumnDropdown(!showColumnDropdown);
+                setShowFilterForm(false);
+              }}
+              className="py-1 px-2.5 bg-[#0e1424] hover:bg-slate-800 text-slate-300 rounded-lg border border-slate-800 text-xs font-semibold flex items-center gap-1.5 transition-all active:scale-95"
+              title="Show/Hide Columns"
+            >
+              <Columns className="h-3.5 w-3.5 text-indigo-400" />
+              Columns
+            </button>
+
+            {showColumnDropdown && (
+              <div className="absolute left-0 mt-2 z-35 w-56 p-3 rounded-2xl border border-slate-800 bg-[#080d1a] shadow-2xl space-y-1.5 max-h-64 overflow-y-auto custom-scrollbar animate-fade-in">
+                <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider px-1 mb-1 select-none">Show/Hide Columns</div>
+                {columns.map(c => {
+                  const isVisible = !hiddenColumns.includes(c.name);
+                  return (
+                    <label 
+                      key={c.name} 
+                      className="flex items-center gap-2 px-1 py-1 hover:bg-slate-900/40 rounded-lg cursor-pointer text-slate-350 hover:text-white transition-colors"
+                    >
+                      <input 
+                        type="checkbox" 
+                        checked={isVisible}
+                        onChange={() => toggleColumnVisibility(c.name)}
+                        className="rounded border-slate-800 bg-slate-950 text-indigo-650 focus:ring-indigo-500 h-3.5 w-3.5 cursor-pointer animate-fade-in"
+                      />
+                      <span className="text-xs font-mono truncate">{c.name}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <button
+            onClick={fetchData}
+            disabled={loading}
+            className="p-1 bg-[#0e1424] hover:bg-slate-855 text-slate-400 hover:text-slate-200 rounded border border-slate-800 transition-colors"
+            title="Refresh Table"
+          >
+            <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
+
+        {/* Pagination & Limit controls */}
+        <div className="flex items-center gap-4 text-xs select-none">
+          {total > 0 && (
+            <span className="text-slate-500 font-mono text-[11px]">
+              Showing {offset + 1} - {Math.min(offset + limit, total)} of {total} rows
+            </span>
+          )}
+
+          <div className="flex items-center gap-1.5">
+            <span className="text-slate-500 text-[11px]">Limit:</span>
+            <select
+              value={limit}
+              onChange={e => {
+                setLimit(parseInt(e.target.value, 10));
+                setOffset(0);
+              }}
+              className="bg-slate-900 border border-slate-800 rounded px-1.5 py-0.5 text-[11px] text-slate-350 focus:outline-none"
+            >
+              <option value="50">50</option>
+              <option value="100">100</option>
+              <option value="250">250</option>
+              <option value="500">500</option>
+            </select>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handlePrevPage}
+              disabled={currentPage <= 1 || loading}
+              className="p-1 bg-slate-900 hover:bg-slate-800 disabled:opacity-30 disabled:cursor-not-allowed border border-slate-800 rounded text-slate-400 hover:text-slate-250 transition-colors"
+              title="Previous Page"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+            </button>
+            <span className="font-mono text-[11px] text-slate-400">
+              Page {currentPage} of {Math.max(1, pageCount)}
+            </span>
+            <button
+              onClick={handleNextPage}
+              disabled={currentPage >= pageCount || loading}
+              className="p-1 bg-slate-900 hover:bg-slate-800 disabled:opacity-30 disabled:cursor-not-allowed border border-slate-800 rounded text-slate-400 hover:text-slate-250 transition-colors"
+              title="Next Page"
+            >
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Dynamic Filter Badges */}
+      {filters.length > 0 && (
+        <div className="px-4 py-1.5 bg-slate-950/20 border-b border-slate-900/40 flex flex-wrap items-center gap-2 shrink-0 select-none animate-fade-in">
+          {filters.map(f => (
+            <div 
+              key={f.id}
+              className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-950/30 border border-indigo-900/20 text-[10px] font-mono text-indigo-400"
+            >
+              <span className="font-semibold text-slate-300">{f.column}</span>
+              <span className="text-slate-500">{f.operator.toLowerCase()}</span>
+              {f.operator !== 'IS NULL' && f.operator !== 'IS NOT NULL' && (
+                <span className="text-indigo-200">"{f.value}"</span>
+              )}
+              <button 
+                onClick={() => {
+                  setFilters(prev => prev.filter(x => x.id !== f.id));
+                  setOffset(0);
+                }}
+                className="p-0.5 rounded-full hover:bg-indigo-900/40 text-indigo-400 hover:text-indigo-200"
+              >
+                <X className="h-2.5 w-2.5" />
+              </button>
+            </div>
+          ))}
+          <button
+            onClick={() => {
+              setFilters([]);
+              setOffset(0);
+            }}
+            className="text-[10px] text-slate-500 hover:text-slate-300 underline underline-offset-2 ml-1"
+          >
+            Clear All
+          </button>
+        </div>
+      )}
+
+      {/* Main Grid View */}
+      <div className="flex-1 overflow-auto min-w-0 relative custom-scrollbar">
+        {loading ? (
+          <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#05070c]/50 backdrop-blur-sm z-10">
+            <RefreshCw className="h-6 w-6 text-indigo-400 animate-spin mb-1" />
+            <span className="text-[11px] text-indigo-300 font-mono">Loading records...</span>
+          </div>
+        ) : error ? (
+          <div className="p-5">
+            <div className="rounded-xl border border-red-900/30 bg-red-950/20 p-4 text-xs font-mono text-red-400 space-y-2 max-w-3xl animate-fade-in">
+              <div className="flex items-center gap-2 font-semibold">
+                <AlertCircle className="h-4.5 w-4.5" />
+                <span>Error loading table rows:</span>
+              </div>
+              <pre className="whitespace-pre-wrap pl-6 text-red-300 leading-relaxed font-sans">{error}</pre>
+            </div>
+          </div>
+        ) : rows.length === 0 ? (
+          <div className="h-full flex items-center justify-center p-6 text-center text-slate-500 font-mono text-xs animate-fade-in">
+            <CheckCircle2 className="h-5 w-5 text-indigo-500 mx-auto mb-1.5" />
+            No rows found matching active filters.
+          </div>
+        ) : (
+          <table className="min-w-full text-left border-collapse text-xs font-mono select-text relative">
+            <thead>
+              <tr className="border-b border-slate-800 bg-[#080d17] sticky top-0 z-10 select-none">
+                <th className="py-2.5 px-3 text-slate-500 font-bold border-r border-slate-900/60 w-12 text-center whitespace-nowrap">#</th>
+                {fields.map((field, idx) => {
+                  const isHidden = hiddenColumns.includes(field.name);
+                  if (isHidden) return null;
+                  const colMeta = columns.find(c => c.name === field.name);
+                  const isSorted = sortBy === field.name;
+                  
+                  return (
+                    <th 
+                      key={idx} 
+                      onClick={() => handleSort(field.name)}
+                      className="py-2.5 px-3 border-r border-slate-900/60 font-semibold cursor-pointer hover:bg-slate-900/40 transition-all group/header animate-fade-in whitespace-nowrap"
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="flex items-center gap-1 text-slate-200 group-hover/header:text-white truncate">
+                          {colMeta?.isPrimaryKey && <span className="text-amber-400 text-[10px]" title="Primary Key">🔑</span>}
+                          {colMeta?.isForeignKey && <span className="text-blue-400 text-[10px]" title="Foreign Key">🔗</span>}
+                          {field.name}
+                        </span>
+                        
+                        <div className="flex items-center text-slate-500">
+                          {isSorted ? (
+                            sortDir === 'ASC' ? <ChevronUp className="h-3.5 w-3.5 text-indigo-400" /> : <ChevronDown className="h-3.5 w-3.5 text-indigo-400" />
+                          ) : (
+                            <ArrowUpDown className="h-3 w-3 opacity-0 group-hover/header:opacity-100 transition-opacity" />
+                          )}
+                          {colMeta && (
+                            <span className="text-[9px] text-slate-650 font-normal ml-1.5 group-hover/header:text-slate-500 font-sans">
+                              {colMeta.udtName}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </th>
+                  );
+                })}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, rowIdx) => (
+                <tr 
+                  key={rowIdx} 
+                  onClick={() => onSelectRow(row)}
+                  className="border-b border-slate-900/40 hover:bg-slate-900/30 transition-all cursor-pointer"
+                >
+                  <td className="py-2 px-3 text-slate-600 text-center border-r border-slate-900/20 select-none bg-slate-950/20">
+                    {offset + rowIdx + 1}
+                  </td>
+                  {fields.map((field, colIdx) => {
+                    const isHidden = hiddenColumns.includes(field.name);
+                    if (isHidden) return null;
+                    const val = row[field.name];
+                    let displayVal = '';
+                    if (val === null) displayVal = 'NULL';
+                    else if (typeof val === 'object') displayVal = JSON.stringify(val);
+                    else displayVal = String(val);
+
+                    const isNull = val === null;
+                    const colMeta = columns.find(c => c.name === field.name);
+                    const isFk = colMeta?.isForeignKey && colMeta?.foreignKeyTarget && val !== null;
+
+                    return (
+                      <td key={colIdx} className="py-2 px-3 border-r border-slate-900/20 max-w-sm truncate whitespace-nowrap">
+                        {isFk ? (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const target = colMeta.foreignKeyTarget!;
+                              onOpenForeignTable(
+                                target.schema,
+                                target.table,
+                                target.column,
+                                String(val)
+                              );
+                            }}
+                            className="text-indigo-400 hover:text-indigo-300 hover:underline flex items-center gap-1 text-left font-mono truncate"
+                            title={`Go to referenced row in ${colMeta.foreignKeyTarget!.schema}.${colMeta.foreignKeyTarget!.table}`}
+                          >
+                            <span className="truncate">{displayVal}</span>
+                            <LinkIcon className="h-3 w-3 text-indigo-400 shrink-0" />
+                          </button>
+                        ) : (
+                          <span className={isNull ? 'text-slate-600 italic font-semibold' : 'text-slate-350'} title={displayVal}>
+                            {displayVal}
+                          </span>
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}
+
+interface JsonSidebarProps {
+  rowData: any | null;
+  onClose: () => void;
+}
+
+function JsonSidebar({ rowData, onClose }: JsonSidebarProps) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = () => {
+    if (!rowData) return;
+    navigator.clipboard.writeText(JSON.stringify(rowData, null, 2));
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  return (
+    <div 
+      className={`absolute right-0 top-0 bottom-0 bg-[#080d1a]/95 backdrop-blur-md flex flex-col min-h-0 transition-all duration-300 z-[45] border-l border-slate-800 shadow-2xl ${
+        rowData ? 'w-96 translate-x-0' : 'w-0 translate-x-full overflow-hidden border-none'
+      }`}
+      style={{ height: '100%' }}
+    >
+      {rowData && (
+        <div className="flex-1 flex flex-col min-h-0">
+          
+          {/* Header */}
+          <div className="px-4 py-3 border-b border-slate-800 bg-[#0b1224]/80 flex items-center justify-between shrink-0 select-none">
+            <div className="flex items-center gap-2">
+              <Eye className="h-4 w-4 text-indigo-400" />
+              <h3 className="text-xs font-bold text-slate-200 uppercase tracking-wider font-mono">Row Details</h3>
+            </div>
+            
+            <div className="flex items-center gap-1">
+              <button
+                onClick={handleCopy}
+                className="p-1 text-slate-500 hover:text-slate-300 rounded hover:bg-slate-900 transition-colors"
+                title="Copy Row JSON"
+              >
+                {copied ? (
+                  <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                ) : (
+                  <Copy className="h-4 w-4" />
+                )}
+              </button>
+              <button
+                onClick={onClose}
+                className="p-1 text-slate-500 hover:text-slate-300 rounded hover:bg-slate-900 transition-colors"
+                title="Close Sidebar"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Collapsible JSON tree viewer */}
+          <div className="flex-1 overflow-y-auto p-2 bg-[#05070c]/20 custom-scrollbar select-text">
+            <JsonViewer data={rowData} />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function JsonViewer({ data }: { data: any }) {
+  return (
+    <div className="text-[11px] font-mono text-slate-350 p-2 overflow-y-auto max-h-full leading-relaxed">
+      <JsonTreeNode value={data} depth={0} />
+    </div>
+  );
+}
+
+function JsonTreeNode({ keyName, value, depth = 0 }: { keyName?: string; value: any; depth: number }) {
+  const [expanded, setExpanded] = useState(depth < 2);
+  
+  if (value === null) {
+    return (
+      <div className="py-0.5" style={{ paddingLeft: `${depth * 16}px` }}>
+        {keyName && <span className="text-indigo-400 mr-1.5 select-none">{keyName}:</span>}
+        <span className="text-slate-500 italic font-semibold">null</span>
+      </div>
+    );
+  }
+  
+  const type = typeof value;
+  
+  if (type === 'object') {
+    const isArray = Array.isArray(value);
+    const keys = isArray ? null : Object.keys(value);
+    const length = isArray ? value.length : keys!.length;
+    
+    const openingBracket = isArray ? '[' : '{';
+    const closingBracket = isArray ? ']' : '}';
+    
+    if (length === 0) {
+      return (
+        <div className="py-0.5" style={{ paddingLeft: `${depth * 16}px` }}>
+          {keyName && <span className="text-indigo-400 mr-1.5 select-none">{keyName}:</span>}
+          <span className="text-slate-500">{openingBracket}{closingBracket}</span>
+        </div>
+      );
+    }
+    
+    return (
+      <div className="py-0.5" style={{ paddingLeft: `${depth * 16}px` }}>
+        <div 
+          className="flex items-center gap-1 cursor-pointer select-none hover:bg-slate-900/40 py-0.5 rounded transition-all group/node"
+          onClick={() => setExpanded(!expanded)}
+        >
+          <span className={`text-[7px] text-slate-500 transform transition-transform duration-100 w-2 text-center group-hover/node:text-slate-350 ${expanded ? 'rotate-90' : ''}`}>
+            ▶
+          </span>
+          {keyName && <span className="text-indigo-400 mr-1 group-hover/node:text-indigo-300">{keyName}:</span>}
+          <span className="text-slate-500">{openingBracket}</span>
+          {!expanded && (
+            <span className="text-slate-650 text-[10px] italic px-1 bg-slate-950/40 rounded border border-slate-900/40 font-sans ml-1">
+              {isArray ? `${length} items` : `${length} keys`}
+            </span>
+          )}
+          {!expanded && <span className="text-slate-550 ml-1">{closingBracket}</span>}
+        </div>
+        
+        {expanded && (
+          <div className="space-y-0.5 border-l border-slate-800/80 ml-1.5 pl-2">
+            {isArray ? (
+              value.map((item: any, idx: number) => (
+                <JsonTreeNode key={idx} keyName={String(idx)} value={item} depth={depth + 1} />
+              ))
+            ) : (
+              keys!.map((k) => (
+                <JsonTreeNode key={k} keyName={k} value={value[k]} depth={depth + 1} />
+              ))
+            )}
+          </div>
+        )}
+        
+        {expanded && (
+          <div className="text-slate-550 pl-2.5 select-none">
+            {closingBracket}
+          </div>
+        )}
+      </div>
+    );
+  }
+  
+  // Primitives
+  let displayValue = '';
+  let valueColor = 'text-slate-355';
+  
+  if (type === 'string') {
+    displayValue = `"${value}"`;
+    valueColor = 'text-emerald-400';
+  } else if (type === 'number') {
+    displayValue = String(value);
+    valueColor = 'text-amber-400';
+  } else if (type === 'boolean') {
+    displayValue = String(value);
+    valueColor = 'text-blue-400';
+  } else {
+    displayValue = String(value);
+  }
+  
+  return (
+    <div className="py-0.5 flex flex-wrap items-start" style={{ paddingLeft: `${depth * 16}px` }}>
+      {keyName && <span className="text-indigo-400 mr-1.5 shrink-0 select-none">{keyName}:</span>}
+      <span className={`${valueColor} break-all`}>{displayValue}</span>
     </div>
   );
 }

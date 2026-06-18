@@ -1,6 +1,18 @@
 import pg from 'pg';
 import { TableMetadata, ColumnMetadata } from '@pg-workbench/shared';
 
+export async function getDatabases(pool: pg.Pool): Promise<string[]> {
+  const query = `
+    SELECT datname
+    FROM pg_database
+    WHERE datistemplate = false
+      AND datallowconn = true
+    ORDER BY datname;
+  `;
+  const res = await pool.query(query);
+  return res.rows.map(r => r.datname);
+}
+
 export async function getSchemas(pool: pg.Pool): Promise<string[]> {
   const query = `
     SELECT schema_name
@@ -124,3 +136,109 @@ export async function getSchemaContext(pool: pg.Pool): Promise<Record<string, { 
 
   return context;
 }
+
+export interface TableRowsRequest {
+  schema: string;
+  table: string;
+  limit: number;
+  offset: number;
+  sortBy?: string;
+  sortDir?: 'ASC' | 'DESC';
+  filters?: {
+    column: string;
+    operator: string;
+    value: any;
+  }[];
+}
+
+export interface TableRowsResponse {
+  rows: any[];
+  fields: { name: string; dataTypeId: number }[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+const escapeIdentifier = (id: string) => `"${id.replace(/"/g, '""')}"`;
+
+export async function getTableRows(
+  pool: pg.Pool,
+  params: TableRowsRequest
+): Promise<TableRowsResponse> {
+  const { schema, table, limit, offset, sortBy, sortDir, filters } = params;
+
+  const escapedSchema = escapeIdentifier(schema);
+  const escapedTable = escapeIdentifier(table);
+
+  let whereClauses: string[] = [];
+  let queryValues: any[] = [];
+  let valIdx = 1;
+
+  if (filters && filters.length > 0) {
+    for (const filter of filters) {
+      const col = escapeIdentifier(filter.column);
+      const op = filter.operator.toUpperCase();
+      const val = filter.value;
+
+      if (op === 'IS NULL') {
+        whereClauses.push(`${col} IS NULL`);
+      } else if (op === 'IS NOT NULL') {
+        whereClauses.push(`${col} IS NOT NULL`);
+      } else if (op === 'IN') {
+        const parts = String(val)
+          .split(',')
+          .map(s => s.trim())
+          .filter(s => s !== '');
+        if (parts.length > 0) {
+          const placeholders = parts.map(() => `$${valIdx++}`);
+          whereClauses.push(`${col} IN (${placeholders.join(', ')})`);
+          queryValues.push(...parts);
+        } else {
+          whereClauses.push('FALSE');
+        }
+      } else if (['=', '!=', '>', '<', '>=', '<=', 'LIKE', 'ILIKE'].includes(op)) {
+        whereClauses.push(`${col} ${op} $${valIdx++}`);
+        queryValues.push(val);
+      }
+    }
+  }
+
+  const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+
+  // 1. Get total count
+  const countQuery = `SELECT COUNT(*) AS total FROM ${escapedSchema}.${escapedTable} ${whereSql}`;
+  const countRes = await pool.query(countQuery, queryValues);
+  const total = parseInt(countRes.rows[0].total, 10);
+
+  // 2. Get rows with sorting and pagination
+  let orderSql = '';
+  if (sortBy) {
+    const escapedSortBy = escapeIdentifier(sortBy);
+    const dir = sortDir === 'DESC' ? 'DESC' : 'ASC';
+    orderSql = `ORDER BY ${escapedSortBy} ${dir}`;
+  }
+
+  const rowsQuery = `
+    SELECT * FROM ${escapedSchema}.${escapedTable}
+    ${whereSql}
+    ${orderSql}
+    LIMIT $${valIdx++} OFFSET $${valIdx++}
+  `;
+
+  const finalValues = [...queryValues, limit, offset];
+  const rowsRes = await pool.query(rowsQuery, finalValues);
+
+  const fields = (rowsRes.fields || []).map((f: any) => ({
+    name: f.name,
+    dataTypeId: f.dataTypeID,
+  }));
+
+  return {
+    rows: rowsRes.rows,
+    fields,
+    total,
+    limit,
+    offset,
+  };
+}
+

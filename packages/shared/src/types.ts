@@ -44,6 +44,7 @@ export interface Bookmark {
   tableName: string | null;
   savedQueryId: string | null;
   createdAt: string;
+  databaseName?: string | null;
 }
 
 export interface TableMetadata {

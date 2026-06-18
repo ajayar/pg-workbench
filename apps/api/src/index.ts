@@ -8,6 +8,9 @@ import healthRouter from './routes/health.js';
 import connectionsRouter from './routes/connections.js';
 import introspectionRouter from './routes/introspection.js';
 import queryRouter from './routes/query.js';
+import settingsRouter from './routes/settings.js';
+import savedQueriesRouter from './routes/saved-queries.js';
+import bookmarksRouter from './routes/bookmarks.js';
 import { initMetadataSchema } from './services/metadata/db.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -44,6 +47,9 @@ app.use('/api', healthRouter);
 app.use('/api/connections', connectionsRouter);
 app.use('/api', introspectionRouter);
 app.use('/api', queryRouter);
+app.use('/api', settingsRouter);
+app.use('/api/saved-queries', savedQueriesRouter);
+app.use('/api/bookmarks', bookmarksRouter);
 
 // Start server
 app.listen(port, () => {

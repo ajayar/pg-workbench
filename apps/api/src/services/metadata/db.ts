@@ -92,7 +92,8 @@ export function initMetadataSchema() {
       schema_name TEXT,
       table_name TEXT,
       saved_query_id TEXT,
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      database_name TEXT
     );
 
     CREATE TABLE IF NOT EXISTS settings (
@@ -111,4 +112,10 @@ export function initMetadataSchema() {
       created_at TEXT NOT NULL
     );
   `);
+
+  try {
+    db.exec(`ALTER TABLE bookmarks ADD COLUMN database_name TEXT;`);
+  } catch (err) {
+    // Ignore error if column already exists
+  }
 }

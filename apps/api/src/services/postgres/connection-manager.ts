@@ -6,8 +6,10 @@ import { db } from '../metadata/db.js';
 class ConnectionManager {
   private pools: Map<string, pg.Pool> = new Map();
 
-  async getPool(conn: Connection): Promise<pg.Pool> {
-    const existing = this.pools.get(conn.id);
+  async getPool(conn: Connection, databaseOverride?: string): Promise<pg.Pool> {
+    const dbName = databaseOverride || conn.database || 'postgres';
+    const poolKey = `${conn.id}:${dbName}`;
+    const existing = this.pools.get(poolKey);
     if (existing) {
       return existing;
     }
@@ -16,7 +18,7 @@ class ConnectionManager {
     const pool = new pg.Pool({
       host: conn.host,
       port: conn.port,
-      database: conn.database,
+      database: dbName,
       user: conn.username,
       password: password,
       ssl: conn.sslMode === 'disable' ? false : { rejectUnauthorized: false },
@@ -25,16 +27,11 @@ class ConnectionManager {
       connectionTimeoutMillis: 5000,
     });
 
-    this.pools.set(conn.id, pool);
+    this.pools.set(poolKey, pool);
     return pool;
   }
 
-  async getPoolById(connectionId: string): Promise<pg.Pool> {
-    const existing = this.pools.get(connectionId);
-    if (existing) {
-      return existing;
-    }
-
+  async getPoolById(connectionId: string, databaseOverride?: string): Promise<pg.Pool> {
     const row = db.prepare('SELECT * FROM connections WHERE id = ?').get(connectionId) as any;
     if (!row) {
       throw new Error(`Connection not found: ${connectionId}`);
@@ -45,14 +42,15 @@ class ConnectionManager {
       name: row.name,
       host: row.host,
       port: row.port,
-      database: row.database_name,
+      database: row.database_name || 'postgres',
       username: row.username,
       sslMode: row.ssl_mode as Connection['sslMode'],
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
 
-    return this.getPool(conn);
+    const targetDb = databaseOverride || conn.database;
+    return this.getPool(conn, targetDb);
   }
 
 
@@ -63,7 +61,7 @@ class ConnectionManager {
     const client = new pg.Client({
       host: conn.host,
       port: conn.port,
-      database: conn.database,
+      database: conn.database || 'postgres',
       user: conn.username,
       password: actualPassword,
       ssl: conn.sslMode === 'disable' ? false : { rejectUnauthorized: false },
@@ -87,10 +85,16 @@ class ConnectionManager {
   }
 
   async closePool(connectionId: string): Promise<void> {
-    const pool = this.pools.get(connectionId);
-    if (pool) {
-      this.pools.delete(connectionId);
-      await pool.end();
+    const prefix = `${connectionId}:`;
+    for (const [key, pool] of this.pools.entries()) {
+      if (key.startsWith(prefix) || key === connectionId) {
+        this.pools.delete(key);
+        try {
+          await pool.end();
+        } catch (e) {
+          // ignore
+        }
+      }
     }
   }
 

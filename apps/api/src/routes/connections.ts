@@ -42,8 +42,9 @@ router.get('/', (req, res) => {
 // 2. POST /api/connections — Create a new connection
 router.post('/', async (req, res) => {
   const { name, host, port, database, username, password, sslMode } = req.body;
+  const actualDatabase = database || 'postgres';
   
-  const validation = validateConnection({ name, host, port, database, username, sslMode });
+  const validation = validateConnection({ name, host, port, database: actualDatabase, username, sslMode });
   if (!validation.success) {
     return res.status(400).json({ errors: validation.errors });
   }
@@ -58,7 +59,7 @@ router.post('/', async (req, res) => {
     db.prepare(`
       INSERT INTO connections (id, name, host, port, database_name, username, password_ref, ssl_mode, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(id, name, host, port, database, username, passwordRef || null, sslMode || 'disable', now, now);
+    `).run(id, name, host, port, actualDatabase, username, passwordRef || null, sslMode || 'disable', now, now);
 
     const createdRow = db.prepare('SELECT * FROM connections WHERE id = ?').get(id);
     if (!createdRow) {
@@ -77,15 +78,16 @@ router.put('/:id', async (req, res) => {
   const { id } = req.params;
   const { name, host, port, database, username, password, sslMode } = req.body;
 
-  const validation = validateConnection({ name, host, port, database, username, sslMode });
-  if (!validation.success) {
-    return res.status(400).json({ errors: validation.errors });
-  }
-
   try {
     const existing = db.prepare('SELECT * FROM connections WHERE id = ?').get(id) as any;
     if (!existing) {
       return res.status(404).json({ error: 'Connection not found' });
+    }
+
+    const actualDatabase = database || existing.database_name || 'postgres';
+    const validation = validateConnection({ name, host, port, database: actualDatabase, username, sslMode });
+    if (!validation.success) {
+      return res.status(400).json({ errors: validation.errors });
     }
 
     const now = new Date().toISOString();
@@ -100,7 +102,7 @@ router.put('/:id', async (req, res) => {
       UPDATE connections
       SET name = ?, host = ?, port = ?, database_name = ?, username = ?, password_ref = ?, ssl_mode = ?, updated_at = ?
       WHERE id = ?
-    `).run(name, host, port, database, username, passwordRef, sslMode || 'disable', now, id);
+    `).run(name, host, port, actualDatabase, username, passwordRef, sslMode || 'disable', now, id);
 
     // Close existing connection pool so the next query uses updated details
     await connectionManager.closePool(id);
@@ -142,15 +144,17 @@ router.post('/test', async (req, res) => {
   const { host, port, database, username, password, sslMode } = req.body;
   
   // Validation for testing can be slightly looser, but we check core parameters
-  if (!host || !port || !database || !username) {
-    return res.status(400).json({ error: 'Missing required connection details (host, port, database, username)' });
+  if (!host || !port || !username) {
+    return res.status(400).json({ error: 'Missing required connection details (host, port, username)' });
   }
+
+  const actualDatabase = database || 'postgres';
 
   try {
     const result = await connectionManager.testConnection({
       host,
       port: Number(port),
-      database,
+      database: actualDatabase,
       username,
       sslMode: sslMode || 'disable',
     }, password);

@@ -10,14 +10,14 @@ const router = Router();
 // 1. POST /api/connections/:id/query — Run query
 router.post('/connections/:id/query', async (req, res) => {
   const { id } = req.params;
-  const { sql } = req.body;
+  const { sql, database } = req.body;
 
   if (!sql || !sql.trim()) {
     return res.status(400).json({ error: 'SQL query body is required' });
   }
 
   try {
-    const pool = await connectionManager.getPoolById(id);
+    const pool = await connectionManager.getPoolById(id, database as string);
     const result = await runQuery(pool, id, sql);
     res.json(result);
   } catch (err: any) {

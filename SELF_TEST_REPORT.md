@@ -146,4 +146,87 @@ This report tracks verification results for each development phase.
 **Next step**:
 - Phase 4 — Table Browser
 
+---
 
+## Phase 4 — Table Browser & Beekeeper Features
+**Date/Time**: 2026-06-18
+**What was implemented**:
+- **Dynamic Table Row API**: Implemented SQL query generator on backend endpoint `/api/connections/:id/table-rows` that escapes Postgres identifiers safely, applies parameterized column-level filters, column sorting, pagination offsets, and limit sizes, and returns row sets alongside total matching record counts.
+- **Multi-Tab Workspace Workspace**: Added tabbed layout in `App.tsx` main workspace, supporting a persistent `SQL Editor` tab and multiple closable `Table Browser` tabs (`schema.table_name`). Tab switching is instantaneous and retains scroll positions.
+- **Table Data Browser Grid**:
+  - Column headers introspected dynamically with Primary Key (🔑) and Foreign Key (🔗) indicator icons.
+  - Column sorting toggles (ASC -> DESC -> None) by clicking on header fields.
+  - Offset-based page-by-page controls (Prev, Next, Limit, Row indicators).
+- **No-Code Filtration**: Filter form dropdown supporting `=`, `!=`, `>`, `<`, `>=`, `<=`, `LIKE`, `ILIKE`, `IS NULL`, `IS NOT NULL`, and `IN` operators with active removable badges.
+- **Foreign Key Link Jumps**: Clicking foreign key values opens the target referenced table in a new tab, auto-applying the matching ID filter.
+- **Collapsible JSON Sidebar**: Slides out on row clicks, rendering color-coded collapsible interactive JSON tree viewer (with custom recursive Node layout) and clipboard copy options.
+
+**Commands run**:
+- `pnpm --filter @pg-workbench/shared build`
+- `pnpm --filter @pg-workbench/api build`
+- `pnpm --filter @pg-workbench/web build`
+- Automated browser subagents checking page state, clicking tabs, column sorting, applying `role = admin` filter, executing foreign key clicks, testing JSON sidebar expander nodes, and closing the details panel.
+
+**What passed**:
+- Successful builds on both backend and frontend packages.
+- Fluid multi-tab navigation and closing tab triggers.
+- Dynamic count matching on the backend API.
+- Clicking foreign key link correctly opens targeted reference table and focuses the row.
+- Recursive JSON tree parsing and caret toggle states.
+
+**What failed**:
+- Deleted sidebar `</aside>` tag during workspace replacements causing compile breakdown.
+- JSX duplicate text typo `#070a13]` suffix on background div container.
+- Strict compiler warning-errors due to unused import `LinkIcon` and unused state variable `columnsLoading`.
+
+**What was fixed**:
+- Restored `</aside>` sidebar wrapper boundary.
+- Cleaned up duplicate container suffix on background div.
+- Removed unused `columnsLoading` states.
+- Replaced emoji indicators on foreign key link buttons with the imported `LinkIcon` Lucide component.
+- Recompiled successfully: production bundle compiled without issues.
+
+### Refinements & Column Visibility Refactors (Beekeeper Polish)
+- **Z-Index Stack Correction**: Fixed issue where filter dropdown form rendered underneath table headers by giving the toolbar wrapper `relative z-30` class and the dropdown popup `z-35`. Tested and confirmed dropdown renders above sticky headers.
+- **Floating JSON Sidebar**: Converted the collapsible row details sidebar to display as an absolute overlay panel (`absolute right-0 top-0 bottom-0 z-45 w-96 shadow-2xl`) over the workspace container, sliding in smoothly on click without changing or squeezing the width of the active data grid.
+- **Persistent Columns Toggle**: Introduced the "Columns" settings checklist dropdown next to Filters. Added generic settings endpoints (`GET /api/settings/:key` and `POST /api/settings/:key` backed by the local SQLite database) to persist choices using the key `column_visibility:<connection_id>:<schema>:<table>`. Toggling columns hides/shows them immediately and reloading the page correctly loads and applies the preferences from the database.
+- **Verified via Browser Subagent**: Successfully simulated column hiding, reload sequence, filter popup rendering, and floating JSON sidebar layout.
+
+**Next step**:
+- Phase 5 — Saved Queries
+
+---
+
+## Phase 5 & Phase 6 — Saved Queries and Bookmarks
+**Date/Time**: 2026-06-18
+**What was implemented**:
+- **Saved Queries CRUD API**: Added SQLite endpoints `/api/saved-queries` (GET, POST, PUT, DELETE) handling names, descriptions, tag JSON arrays, and favorite status. Deletion cascades to bookmarks referencing the query.
+- **Bookmarks CRUD API**: Added SQLite endpoints `/api/bookmarks` (GET, POST, DELETE) for table shortcuts (`schemaName`, `tableName`) and query shortcuts (`savedQueryId`).
+- **Save Query Modal Dialog**: Added premium Glassmorphism overlay dialog in SQL editor toolbar allowing users to name, describe, and tag the active SQL query.
+- **Saved Queries Workspace Tab**: Mounted a third tab in bottom pane displaying query cards, tag badges, favorite stars, and shortcut bookmark ribbons, with quick-load and direct deletion/edit.
+- **Bookmarks Sidebar Accordion**: Renders above Schema Explorer, dynamically listing table (📁) and query (⚡) shortcuts bound to active database pool connections.
+- **Navigation Shortcuts**: Wireframe routes connecting bookmark clicks to dynamic multi-tab layout browser opens and SQL editor loading.
+- **Table Bookmarking Controls**: Star toggles next to schema.table headers in Table Browser tabs syncing bookmarks in real-time.
+
+**Commands run**:
+- `pnpm --filter @pg-workbench/shared build`
+- `pnpm --filter @pg-workbench/api build`
+- `pnpm --filter @pg-workbench/web build` (verified production compilation)
+- Manual QA checks verify saved queries and sidebar shortcuts render correctly.
+
+**What passed**:
+- Creation and retrieval of saved queries, cascade deletions on bookmarks, and toggle star favorites.
+- React web UI compilation: Hot Module Replacement reloads code without errors.
+- Visual alignment of bookmarks list inside sidebar and table star headers.
+
+**What failed**:
+- React useState and useEffect imports were accidentally dropped in initial search-replace edits.
+- Shorthand property warning on schema parameter in toggle callback.
+
+**What was fixed**:
+- Added back `useState`/`useEffect` imports.
+- Correctly mapped shorthand parameter as `schemaName: schema`.
+- Explicitly typed implicit `any` parameter maps in the layout hooks to comply with strict TS options.
+
+**Next step**:
+- Phase 7 — AI SQL Shell
