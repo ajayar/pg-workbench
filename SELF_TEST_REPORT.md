@@ -230,3 +230,62 @@ This report tracks verification results for each development phase.
 
 **Next step**:
 - Phase 7 — AI SQL Shell
+
+---
+
+## Phase 7 — AI SQL Shell
+**Date/Time**: 2026-06-18
+**What was implemented**:
+- **OpenRouter Service Layer (`openrouter.ts`)**: Built structured communication module querying OpenAI GPT-4o-mini via OpenRouter endpoint with strict JSON format schemas. Built a comprehensive mock SQL response generator fallback matching exact requested database prompt specifications.
+- **REST Endpoints (`ai.ts`)**: Exposed `/api/ai/config` to check settings status and `/api/ai/generate-sql` to fetch active connection schema catalog details, formulate prompts, check security level using local safety classifier `classifySQL`, and log audits inside `ai_conversations` SQLite table.
+- **Side-by-Side Assistant Shell (`App.tsx`)**: Formed a split-screen container inside the SQL Editor workspace page toggled by a Sparkles toolbar button. Features scrollable chat history, interactive mock suggestions cards, copy/insert controls, explanation tabs, assumptions lists, and green/yellow/red color-coded safety level tags.
+- **SQL Insertion**: Injected generated SQL commands into the CodeMirror editor context on user action without auto-execution.
+
+**Commands run**:
+- `pnpm --filter @pg-workbench/shared build`
+- `pnpm --filter @pg-workbench/api build`
+- `pnpm --filter @pg-workbench/web build`
+- `curl -s http://localhost:5057/api/ai/config` (verified config detection)
+- `curl -s -X POST -H "Content-Type: application/json" -d '{"connectionId":"...", "database": "pg_workbench", "prompt":"Show monthly revenue from orders"}' http://localhost:5057/api/ai/generate-sql` (verified generation & formatting)
+- Automated browser subagent verification check: navigated, expanded connection, toggled AI panel, executed suggestion click, inserted SQL to editor, ran query, verified Results grid.
+
+**What passed**:
+- Successful monorepo TS production builds.
+- Smooth side-by-side flex layout transitions.
+- Successful Postgres schema catalog formatting and OpenAI query construction.
+- Strict JSON structure parser with clean markdown formatting stripping.
+- SQLite audit records generated correctly inside `ai_conversations`.
+
+**What failed**:
+- Introspection database mismatch: initially selected default connection to `postgres` which contains no tables. The AI assistant requested clarification about table structure because the formatted schema metadata was empty.
+
+**What was fixed**:
+- Switched the active database in connection dropdown to the seeded `pg_workbench` database containing the events/users/orders schemas. Introspection context retrieved all columns successfully, and AI SQL generation succeeded.
+
+**Next step**:
+- Phase 7 — AI SQL Shell Refinements (Context Preservation & SQL Formatting)
+
+---
+
+## Phase 7 Refinements — Context Preservation & SQL Formatting
+**Date/Time**: 2026-06-19
+**What was implemented**:
+- **Multi-Turn Chat History**: Modified the frontend client to map the active chat conversation history (`aiMessages`) and transmit it under the `history` body parameter on every generation query.
+- **SQL Editor and Error Context**: Transmit the exact query currently sitting in the CodeMirror editor (`sql`) alongside the last query runner error (`queryResult.error`) to troubleshoot execution errors immediately.
+- **Active Table Focus**: Automatically detect if the user has an active table browser tab open, passing its name and schema details as `selectedTable` to guide context.
+- **SQL Formatter Utility (`formatSqlText`)**: Built a custom regex-based SQL formatting helper that capitalizes standard keywords and places `SELECT`, `FROM`, `WHERE`, `JOIN`, `GROUP BY`, `ORDER BY`, `AND/OR` elements onto new lines.
+- **Auto-Formatting and Manual Format Button**: Integrated auto-formatting on AI SQL editor insertion, and mounted a manual "Format" button next to "Clear" inside the toolbar.
+
+**Commands run**:
+- `pnpm --filter @pg-workbench/web build`
+- `pnpm --filter @pg-workbench/api build`
+- Browser subagent walkthrough checks: executed a failing query (`SELECT * FROM invalid_table_test;`), asked AI "Why did my last query fail?" and verified context error parsing, inserted generated revenue SQL, checked multi-line formatting, and verified toolbar format buttons.
+
+**What passed**:
+- Compilation of monorepo types and production code.
+- Successful context troubleshooting: AI explains postgres missing table warnings correctly.
+- SQL inserted from AI Assistant is formatted beautifully over multiple lines.
+- Manual format button formats standard queries on button triggers.
+
+**Next step**:
+- Phase 8 — SQL Safety Guard

@@ -11,6 +11,7 @@ import queryRouter from './routes/query.js';
 import settingsRouter from './routes/settings.js';
 import savedQueriesRouter from './routes/saved-queries.js';
 import bookmarksRouter from './routes/bookmarks.js';
+import aiRouter from './routes/ai.js';
 import { initMetadataSchema } from './services/metadata/db.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -50,6 +51,7 @@ app.use('/api', queryRouter);
 app.use('/api', settingsRouter);
 app.use('/api/saved-queries', savedQueriesRouter);
 app.use('/api/bookmarks', bookmarksRouter);
+app.use('/api/ai', aiRouter);
 
 // Start server
 app.listen(port, () => {

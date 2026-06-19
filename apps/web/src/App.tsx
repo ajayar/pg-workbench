@@ -6,7 +6,7 @@ import {
   Play, History, FileText, LayoutGrid,
   Filter, ArrowUpDown, ChevronUp, ChevronDown,
   ChevronLeft, ChevronRight, Link as LinkIcon, Copy, Eye,
-  Columns, Star, Bookmark
+  Columns, Star, Bookmark, Sparkles, Send, Settings
 } from 'lucide-react';
 import CodeMirror from '@uiw/react-codemirror';
 import { sql as sqlLanguage } from '@codemirror/lang-sql';
@@ -56,6 +56,46 @@ ORDER BY count DESC;`
   }
 ];
 
+function formatSqlText(sql: string): string {
+  if (!sql) return '';
+  
+  let formatted = sql.replace(/\s+/g, ' ').trim();
+  
+  const keywords = [
+    'SELECT', 'FROM', 'WHERE', 'GROUP BY', 'ORDER BY', 
+    'HAVING', 'LIMIT', 'OFFSET', 'UNION', 'LEFT JOIN', 
+    'RIGHT JOIN', 'INNER JOIN', 'JOIN', 'VALUES', 
+    'INSERT INTO', 'UPDATE', 'SET', 'DELETE FROM', 'WITH'
+  ];
+  
+  for (const keyword of keywords) {
+    const regex = new RegExp(`\\b${keyword}\\b`, 'gi');
+    formatted = formatted.replace(regex, `\n${keyword}`);
+  }
+  
+  const lines = formatted.split('\n');
+  const processedLines: string[] = [];
+  
+  for (let line of lines) {
+    line = line.trim();
+    if (!line) continue;
+    
+    for (const keyword of keywords) {
+      const regex = new RegExp(`^${keyword}\\b`, 'i');
+      if (regex.test(line)) {
+        line = line.replace(regex, keyword);
+        break;
+      }
+    }
+    processedLines.push(line);
+  }
+  
+  let result = processedLines.join('\n');
+  result = result.replace(/\b(AND|OR)\b/gi, '\n  $1');
+  
+  return result.split('\n').map(l => l.trimRight()).filter(Boolean).join('\n');
+}
+
 function App() {
   // Connections and health states
   const [connections, setConnections] = useState<Connection[]>([]);
@@ -102,6 +142,31 @@ function App() {
     name: '',
     description: '',
     tags: ''
+  });
+  
+  // AI SQL Shell states
+  const [showAiPanel, setShowAiPanel] = useState(false);
+  const [aiConfig, setAiConfig] = useState<{ hasKey: boolean; model: string } | null>(null);
+  const [aiMessages, setAiMessages] = useState<{
+    role: 'user' | 'assistant';
+    content?: string;
+    sql?: string;
+    explanation?: string;
+    assumptions?: string[];
+    safety_level?: string;
+    needs_clarification?: boolean;
+    clarifying_question?: string | null;
+    error?: string;
+    raw_response?: string;
+  }[]>([]);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiInput, setAiInput] = useState('');
+
+  // Application Settings states
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [settingsFormData, setSettingsFormData] = useState({
+    apiKey: '',
+    model: ''
   });
 
   // Tab & Multi-Tab States
@@ -205,6 +270,7 @@ function App() {
     fetchQueryHistory();
     fetchSavedQueries();
     fetchBookmarks();
+    fetchAiConfig();
     
     // Poll API Health
     const interval = setInterval(fetchHealth, 5000);
@@ -224,6 +290,203 @@ function App() {
       setQueryResult(null);
     }
   }, [activeConnId]);
+
+  const fetchAiConfig = async () => {
+    try {
+      const response = await fetch(`${API_BASE}/ai/config`);
+      if (response.ok) {
+        const data = await response.json();
+        setAiConfig(data);
+      }
+    } catch (err) {
+      console.error('Failed to load AI config:', err);
+    }
+  };
+
+  const handleOpenSettingsModal = async () => {
+    try {
+      const response = await fetch(`${API_BASE}/settings/openrouter_config`);
+      if (response.ok) {
+        const data = await response.json();
+        if (data.value) {
+          setSettingsFormData({
+            apiKey: data.value.apiKey || '',
+            model: data.value.model || ''
+          });
+        } else {
+          setSettingsFormData({
+            apiKey: '',
+            model: ''
+          });
+        }
+      }
+    } catch (err) {
+      console.error('Failed to load openrouter settings:', err);
+    }
+    setShowSettingsModal(true);
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const response = await fetch(`${API_BASE}/settings/openrouter_config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          value: {
+            apiKey: settingsFormData.apiKey.trim(),
+            model: settingsFormData.model.trim()
+          }
+        })
+      });
+
+      if (!response.ok) {
+        throw new Error('Failed to save settings');
+      }
+
+      await fetchAiConfig();
+      setShowSettingsModal(false);
+    } catch (err: any) {
+      alert(`Failed to save settings: ${err.message}`);
+    }
+  };
+
+  const handleSendAiMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!aiInput.trim() || aiLoading || !activeConnId) return;
+
+    const userPrompt = aiInput.trim();
+    setAiInput('');
+    setAiMessages(prev => [...prev, { role: 'user', content: userPrompt }]);
+    setAiLoading(true);
+
+    const activeTab = tabs.find(t => t.id === activeTabId);
+    const selectedTable = activeTab && activeTab.type === 'table'
+      ? { schema: activeTab.schemaName, name: activeTab.tableName }
+      : null;
+
+    try {
+      const response = await fetch(`${API_BASE}/ai/generate-sql`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          connectionId: activeConnId,
+          database: selectedDatabase,
+          prompt: userPrompt,
+          history: aiMessages.map(msg => ({
+            role: msg.role,
+            content: msg.content,
+            sql: msg.sql,
+            explanation: msg.explanation,
+            assumptions: msg.assumptions,
+            safety_level: msg.safety_level,
+            needs_clarification: msg.needs_clarification,
+            clarifying_question: msg.clarifying_question,
+            error: msg.error
+          })),
+          lastQuery: sql,
+          lastError: queryResult?.error || undefined,
+          selectedTable
+        })
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || 'Failed to generate SQL');
+      }
+
+      setAiMessages(prev => [
+        ...prev,
+        {
+          role: 'assistant',
+          sql: data.sql,
+          explanation: data.explanation,
+          safety_level: data.safety_level,
+          assumptions: data.assumptions,
+          needs_clarification: data.needs_clarification,
+          clarifying_question: data.clarifying_question,
+          raw_response: data.raw_response
+        }
+      ]);
+    } catch (err: any) {
+      setAiMessages(prev => [
+        ...prev,
+        {
+          role: 'assistant',
+          error: err.message || 'Failed to connect to AI service'
+        }
+      ]);
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  const handleSuggestionClick = async (suggestion: string) => {
+    if (aiLoading || !activeConnId) return;
+    setAiInput('');
+    setAiMessages(prev => [...prev, { role: 'user', content: suggestion }]);
+    setAiLoading(true);
+
+    const activeTab = tabs.find(t => t.id === activeTabId);
+    const selectedTable = activeTab && activeTab.type === 'table'
+      ? { schema: activeTab.schemaName, name: activeTab.tableName }
+      : null;
+
+    try {
+      const response = await fetch(`${API_BASE}/ai/generate-sql`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          connectionId: activeConnId,
+          database: selectedDatabase,
+          prompt: suggestion,
+          history: aiMessages.map(msg => ({
+            role: msg.role,
+            content: msg.content,
+            sql: msg.sql,
+            explanation: msg.explanation,
+            assumptions: msg.assumptions,
+            safety_level: msg.safety_level,
+            needs_clarification: msg.needs_clarification,
+            clarifying_question: msg.clarifying_question,
+            error: msg.error
+          })),
+          lastQuery: sql,
+          lastError: queryResult?.error || undefined,
+          selectedTable
+        })
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || 'Failed to generate SQL');
+      }
+
+      setAiMessages(prev => [
+        ...prev,
+        {
+          role: 'assistant',
+          sql: data.sql,
+          explanation: data.explanation,
+          safety_level: data.safety_level,
+          assumptions: data.assumptions,
+          needs_clarification: data.needs_clarification,
+          clarifying_question: data.clarifying_question,
+          raw_response: data.raw_response
+        }
+      ]);
+    } catch (err: any) {
+      setAiMessages(prev => [
+        ...prev,
+        {
+          role: 'assistant',
+          error: err.message || 'Failed to connect to AI service'
+        }
+      ]);
+    } finally {
+      setAiLoading(false);
+    }
+  };
 
   const fetchHealth = async () => {
     try {
@@ -763,6 +1026,15 @@ function App() {
             <span className="h-1.5 w-1.5 rounded-full bg-green-400"></span>
             LOCAL-FIRST
           </div>
+
+          <button
+            onClick={handleOpenSettingsModal}
+            className="p-1.5 hover:bg-slate-800 text-slate-400 hover:text-slate-200 rounded-lg flex items-center gap-1.5 text-xs font-semibold border border-slate-800 bg-[#0e1424]/40 transition-all active:scale-95 shadow-sm shadow-indigo-500/5 cursor-pointer"
+            title="Configure OpenRouter settings"
+          >
+            <Settings className="h-3.5 w-3.5" />
+            Settings
+          </button>
         </div>
       </header>
 
@@ -1175,8 +1447,10 @@ function App() {
               <div className="flex-1 flex min-h-0 relative overflow-hidden">
                 
                 {/* SQL Editor Tab View */}
-                <div className={`flex-1 flex flex-col min-h-0 min-w-0 ${activeTabId === 'query-editor' ? '' : 'hidden'}`}>
-                  {/* Toolbar */}
+                <div className={`flex-1 flex min-h-0 min-w-0 ${activeTabId === 'query-editor' ? '' : 'hidden'}`}>
+                  {/* Left Column: Editor & Results */}
+                  <div className="flex-1 flex flex-col min-h-0 min-w-0 border-r border-slate-900">
+                    {/* Toolbar */}
                   <div className="px-4 py-2 border-b border-slate-900 bg-[#080c16]/50 flex flex-wrap items-center justify-between gap-3 shrink-0">
                     <div className="flex items-center gap-3">
                       <div className="flex items-center gap-1.5">
@@ -1203,10 +1477,30 @@ function App() {
 
                     <div className="flex items-center gap-2">
                       <button
+                        onClick={() => setShowAiPanel(prev => !prev)}
+                        className={`px-3 py-1 rounded-lg border text-xs font-semibold flex items-center gap-1.5 transition-all active:scale-95 ${
+                          showAiPanel 
+                            ? 'bg-indigo-600/20 border-indigo-500/40 text-indigo-300'
+                            : 'bg-[#0e1424] border-slate-800 text-slate-350 hover:bg-slate-800'
+                        }`}
+                        title="Toggle AI SQL Assistant"
+                      >
+                        <Sparkles className={`h-3.5 w-3.5 ${showAiPanel ? 'text-indigo-400 animate-pulse' : 'text-slate-400'}`} />
+                        AI Assistant
+                      </button>
+                      <button
                         onClick={() => setSql('')}
                         className="px-2.5 py-1 text-slate-400 hover:text-slate-200 hover:bg-slate-900 rounded border border-transparent text-xs font-semibold transition-all"
                       >
                         Clear
+                      </button>
+                      <button
+                        onClick={() => setSql(formatSqlText(sql))}
+                        disabled={!sql.trim()}
+                        className="px-2.5 py-1 text-slate-400 hover:text-slate-200 hover:bg-slate-900 disabled:opacity-30 rounded border border-transparent text-xs font-semibold transition-all"
+                        title="Format SQL query (splits into multiple lines)"
+                      >
+                        Format
                       </button>
                       <button
                         onClick={() => handleOpenSaveQueryModal()}
@@ -1523,6 +1817,248 @@ function App() {
                   </div>
                 </div>
 
+                {/* Right Column: AI SQL Shell side panel */}
+                {showAiPanel && (
+                  <div className="w-80 lg:w-96 border-l border-slate-900 bg-[#080d1a]/30 backdrop-blur-md flex flex-col shrink-0 min-h-0 overflow-hidden select-none">
+                    {/* AI Panel Header */}
+                    <div className="px-4 py-3 border-b border-slate-900 bg-[#090f20]/80 flex items-center justify-between shrink-0">
+                      <div className="flex items-center gap-1.5">
+                        <Sparkles className="h-4 w-4 text-indigo-400 animate-pulse" />
+                        <span className="text-xs font-bold text-slate-200">AI SQL Assistant</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => setAiMessages([])}
+                          className="p-1 hover:bg-slate-800 text-slate-500 hover:text-slate-355 rounded transition-colors text-[10px] font-semibold font-mono"
+                          title="Clear Conversation"
+                        >
+                          Clear
+                        </button>
+                        <button
+                          onClick={() => setShowAiPanel(false)}
+                          className="p-1 hover:bg-slate-800 text-slate-500 hover:text-slate-300 rounded transition-colors"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* AI Panel Body */}
+                    {!aiConfig || !aiConfig.hasKey ? (
+                      /* Disabled state */
+                      <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-4">
+                        <div className="h-10 w-10 rounded-xl bg-slate-900 border border-slate-800/80 flex items-center justify-center text-slate-500">
+                          <Sparkles className="h-5 w-5" />
+                        </div>
+                        <div className="space-y-1">
+                          <h3 className="text-xs font-bold text-slate-300">AI Assistant Disabled</h3>
+                          <p className="text-[11px] text-slate-500 max-w-[220px] leading-relaxed">
+                            Add <code className="text-slate-400 font-mono">OPENROUTER_API_KEY</code> to enable AI SQL generation.
+                          </p>
+                        </div>
+                      </div>
+                    ) : (
+                      /* Enabled state */
+                      <div className="flex-1 flex flex-col min-h-0">
+                        
+                        {/* Messages Scroll Area */}
+                        <div className="flex-1 overflow-y-auto p-4 space-y-4 custom-scrollbar select-text">
+                          {aiMessages.length === 0 ? (
+                            /* Welcome state & suggestions */
+                            <div className="space-y-4 py-2">
+                              <div className="p-3.5 rounded-xl border border-slate-800/60 bg-slate-950/20 text-slate-450 space-y-2">
+                                <p className="text-xs leading-relaxed text-slate-400">
+                                  Welcome! Type a question in natural language to generate PostgreSQL queries based on your active schema.
+                                </p>
+                                <div className="text-[10px] text-indigo-400 font-mono font-bold tracking-wider">ACTIVE SCHEMA CONTEXT: ON</div>
+                              </div>
+                              
+                              <div className="space-y-2">
+                                <span className="text-[10px] font-bold text-slate-500 tracking-wider uppercase">Suggested Prompts</span>
+                                <div className="flex flex-col gap-2">
+                                  {[
+                                    "Show users created in the last 30 days",
+                                    "Show monthly revenue from orders",
+                                    "Find top event types",
+                                    "Show organizations with the most users"
+                                  ].map((suggestion, idx) => (
+                                    <button
+                                      key={idx}
+                                      onClick={() => handleSuggestionClick(suggestion)}
+                                      disabled={aiLoading}
+                                      className="w-full text-left p-2.5 rounded-xl border border-slate-900 hover:border-indigo-500/30 hover:bg-indigo-950/10 text-[11px] text-slate-300 transition-all active:scale-[0.98]"
+                                    >
+                                      {suggestion}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            </div>
+                          ) : (
+                            /* Chat history */
+                            aiMessages.map((msg, idx) => (
+                              <div 
+                                key={idx} 
+                                className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'} space-y-1`}
+                              >
+                                <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider px-1">
+                                  {msg.role === 'user' ? 'You' : 'AI Assistant'}
+                                </span>
+                                
+                                {msg.role === 'user' ? (
+                                  /* User Message */
+                                  <div className="px-3 py-2 rounded-2xl bg-indigo-600 text-white text-xs max-w-[95%] break-words">
+                                    {msg.content}
+                                  </div>
+                                ) : (
+                                  /* Assistant Message */
+                                  <div className="w-full space-y-3 p-3.5 rounded-2xl bg-[#0b101f] border border-slate-900/60 text-xs text-slate-300">
+                                    {msg.error ? (
+                                      <div className="flex items-center gap-1.5 text-red-400">
+                                        <AlertCircle className="h-4 w-4 shrink-0" />
+                                        <span>{msg.error}</span>
+                                      </div>
+                                    ) : msg.needs_clarification ? (
+                                      <div className="space-y-2">
+                                        <div className="flex items-start gap-1.5 text-amber-400 bg-amber-950/10 border border-amber-900/25 p-2 rounded-lg">
+                                          <HelpCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                                          <span className="font-semibold text-[11px] leading-relaxed">Clarification Needed:</span>
+                                        </div>
+                                        <p className="text-slate-300 italic pl-1 leading-relaxed">{msg.clarifying_question}</p>
+                                      </div>
+                                    ) : (
+                                      /* SQL and details */
+                                      <div className="space-y-3">
+                                        {msg.sql && (
+                                          <div className="space-y-2">
+                                            <div className="relative group/code rounded-lg border border-slate-800/80 bg-slate-950 overflow-hidden">
+                                              <pre className="p-3 font-mono text-[11px] text-indigo-200 overflow-x-auto whitespace-pre-wrap leading-relaxed select-all">
+                                                {msg.sql}
+                                              </pre>
+                                              
+                                              {/* Copy button */}
+                                              <div className="absolute top-2 right-2 flex items-center gap-1.5 opacity-0 group-hover/code:opacity-100 transition-opacity">
+                                                <button
+                                                  onClick={() => {
+                                                    navigator.clipboard.writeText(msg.sql!);
+                                                  }}
+                                                  className="p-1.5 bg-slate-900/95 border border-slate-800 text-slate-400 hover:text-slate-200 rounded transition-all"
+                                                  title="Copy SQL"
+                                                >
+                                                  <Copy className="h-3 w-3" />
+                                                </button>
+                                              </div>
+                                            </div>
+
+                                            <div className="flex flex-wrap gap-2 items-center">
+                                              <button
+                                                onClick={() => {
+                                                  setSql(formatSqlText(msg.sql!));
+                                                }}
+                                                className="px-2.5 py-1 bg-indigo-600/90 hover:bg-indigo-500 active:scale-95 text-white font-semibold rounded text-[10px] transition-all flex items-center gap-1"
+                                              >
+                                                Insert into Editor
+                                              </button>
+                                              
+                                              {/* Safety Badge */}
+                                              {msg.safety_level === 'safe_read_only' && (
+                                                <span className="px-2 py-0.5 rounded bg-emerald-950/20 border border-emerald-900/30 text-emerald-400 text-[9px] font-bold tracking-wide">
+                                                  Safe (Read-Only)
+                                                </span>
+                                              )}
+                                              {msg.safety_level === 'needs_confirmation' && (
+                                                <span className="px-2 py-0.5 rounded bg-amber-950/20 border border-amber-900/30 text-amber-400 text-[9px] font-bold tracking-wide">
+                                                  Needs Confirmation
+                                                </span>
+                                              )}
+                                              {msg.safety_level === 'destructive_blocked' && (
+                                                <span className="px-2 py-0.5 rounded bg-red-950/20 border border-red-900/30 text-red-400 text-[9px] font-bold tracking-wide">
+                                                  Blocked (Destructive)
+                                                </span>
+                                              )}
+                                            </div>
+                                          </div>
+                                        )}
+
+                                        {msg.explanation && (
+                                          <div className="space-y-1">
+                                            <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Explanation</span>
+                                            <p className="text-slate-350 leading-relaxed text-[11px]">{msg.explanation}</p>
+                                          </div>
+                                        )}
+
+                                        {msg.assumptions && msg.assumptions.length > 0 && (
+                                          <div className="space-y-1">
+                                            <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Assumptions</span>
+                                            <ul className="list-disc list-inside space-y-0.5 text-slate-400 pl-1 text-[10px]">
+                                              {msg.assumptions.map((asm, aIdx) => (
+                                                <li key={aIdx} className="leading-relaxed">{asm}</li>
+                                              ))}
+                                            </ul>
+                                          </div>
+                                        )}
+
+                                        {msg.raw_response && (
+                                          <div className="space-y-1 border-t border-slate-900 pt-2">
+                                            <details className="cursor-pointer group/raw">
+                                              <summary className="text-[10px] font-mono text-slate-600 hover:text-slate-400 select-none">
+                                                View raw response
+                                              </summary>
+                                              <pre className="mt-2 p-2 bg-slate-950/80 rounded border border-slate-900 text-[9px] font-mono text-slate-500 overflow-x-auto whitespace-pre-wrap leading-relaxed select-all">
+                                                {msg.raw_response}
+                                              </pre>
+                                            </details>
+                                          </div>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            ))
+                          )}
+
+                          {/* Typing loading indicator */}
+                          {aiLoading && (
+                            <div className="flex flex-col items-start space-y-1 animate-pulse">
+                              <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider px-1">
+                                AI Assistant
+                              </span>
+                              <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-2xl bg-[#0b101f] border border-slate-900/60 text-xs text-slate-400 font-mono">
+                                <RefreshCw className="h-3 w-3 animate-spin text-indigo-400" />
+                                <span>Generating query...</span>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Input Message Form */}
+                        <form 
+                          onSubmit={handleSendAiMessage}
+                          className="p-3 border-t border-slate-900 bg-[#080d19]/90 flex gap-2 shrink-0 select-text"
+                        >
+                          <input
+                            type="text"
+                            value={aiInput}
+                            onChange={(e) => setAiInput(e.target.value)}
+                            placeholder="Ask a question..."
+                            disabled={aiLoading}
+                            className="flex-1 bg-slate-900 text-xs text-slate-200 border border-slate-800 focus:border-indigo-500/50 rounded-xl px-3 py-2.5 focus:outline-none transition-all placeholder-slate-500"
+                          />
+                          <button
+                            type="submit"
+                            disabled={aiLoading || !aiInput.trim()}
+                            className="p-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl flex items-center justify-center transition-all active:scale-95 shadow shadow-indigo-600/10"
+                          >
+                            <Send className="h-4 w-4" />
+                          </button>
+                        </form>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
                 {/* Table Browser Tabs Views */}
                 {tabs.map(tab => {
                   if (tab.type !== 'table') return null;
@@ -1759,6 +2295,77 @@ function App() {
                     Save Connection
                   </button>
                 </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Application Settings Modal */}
+      {showSettingsModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm transition-all animate-fade-in">
+          <div className="w-full max-w-md overflow-hidden rounded-3xl border border-slate-800 bg-[#080d1a]/95 shadow-2xl relative animate-scale-up">
+            {/* Modal Header */}
+            <div className="border-b border-slate-800/80 px-6 py-4 flex items-center justify-between">
+              <h3 className="text-lg font-bold text-white flex items-center gap-2">
+                <Settings className="h-5 w-5 text-indigo-400" />
+                Application Settings
+              </h3>
+              <button 
+                onClick={() => setShowSettingsModal(false)}
+                className="p-1 text-slate-500 hover:text-slate-300 rounded-lg hover:bg-slate-900 transition-all"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Modal Form */}
+            <form onSubmit={handleSaveSettings}>
+              <div className="p-6 space-y-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-slate-400">OpenRouter API Key</label>
+                  <input
+                    type="password"
+                    value={settingsFormData.apiKey}
+                    onChange={(e) => setSettingsFormData(prev => ({ ...prev, apiKey: e.target.value }))}
+                    placeholder="sk-or-v1-..."
+                    className="w-full bg-slate-900/90 text-xs text-slate-200 border border-slate-800 focus:border-indigo-500/50 rounded-xl px-3 py-2.5 focus:outline-none transition-all placeholder-slate-650"
+                  />
+                  <p className="text-[10px] text-slate-500 leading-normal">
+                    Leave blank to default to the environment variable key configured on the server.
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-slate-400">OpenRouter Model String</label>
+                  <input
+                    type="text"
+                    value={settingsFormData.model}
+                    onChange={(e) => setSettingsFormData(prev => ({ ...prev, model: e.target.value }))}
+                    placeholder="openai/gpt-4o-mini"
+                    className="w-full bg-slate-900/90 text-xs text-slate-200 border border-slate-800 focus:border-indigo-500/50 rounded-xl px-3 py-2.5 focus:outline-none transition-all placeholder-slate-650"
+                  />
+                  <p className="text-[10px] text-slate-500 leading-normal">
+                    Enter the model name (e.g. <code className="text-slate-400">openai/gpt-4o-mini</code> or <code className="text-slate-400">google/gemini-flash-1.5</code>).
+                  </p>
+                </div>
+              </div>
+
+              {/* Modal Actions */}
+              <div className="border-t border-slate-800/80 px-6 py-4 bg-slate-950/20 flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setShowSettingsModal(false)}
+                  className="py-2 px-4 bg-slate-900 border border-slate-800 text-slate-300 rounded-xl text-xs font-semibold hover:bg-slate-800 transition-all"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="py-2 px-4 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-xl text-xs shadow-lg shadow-indigo-600/10 transition-all"
+                >
+                  Save Settings
+                </button>
               </div>
             </form>
           </div>
