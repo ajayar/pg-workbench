@@ -1,8 +1,42 @@
-node_modules
-dist
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Environment files (never commit secrets!)
 .env
-*.local
+.env.local
+.env.*.local
+
+# Local SQLite metadata database (auto-created on first run)
 data/*.sqlite
 data/*.sqlite-journal
 data/*.sqlite-wal
+data/*.sqlite-shm
+# Keep the directory itself tracked
+!data/.gitkeep
+
+# macOS
 .DS_Store
+.DS_Store?
+._*
+.Spotlight-V2
+.Trashes
+
+# Editor directories
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# TypeScript build info
+*.tsbuildinfo
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Test coverage
+coverage/
