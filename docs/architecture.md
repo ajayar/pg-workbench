@@ -222,7 +222,6 @@ AI-generated queries classified as `dangerous` are **blocked by default** and ne
 |---|---|---|
 | React frontend | 5177 | Vite dev server |
 | Express API | 5057 | Backend API |
-| Docker test Postgres | 55432 | Avoids conflicts with local Postgres on 5432 |
 
 ---
 

@@ -16,7 +16,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Node.js + Express API backend on port `5057`
 - SQLite metadata store (auto-created at `./data/metadata.sqlite`)
 - Shared TypeScript types and validators package
-- Deterministic seed script for test Postgres database (1,700+ rows across 7 tables)
 
 #### Connection Manager
 - Add, edit, delete, and test multiple Postgres connections

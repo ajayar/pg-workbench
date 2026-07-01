@@ -20,29 +20,32 @@ PG Workbench is a **free, open-source PostgreSQL database client** that runs ent
 
 ## ✨ Features
 
-| Feature | Description |
-|---|---|
-| 🔌 **Connection Manager** | Add, edit, test, and delete multiple Postgres connections with encrypted credential storage |
-| 🗂️ **Schema Explorer** | Browse schemas, tables, and columns with PK/FK indicators in a collapsible sidebar |
-| 🔍 **Table Browser** | Page through table data, sort columns, apply filters, and inspect rows as JSON |
-| 📝 **SQL Editor** | Full-featured CodeMirror 6 editor with syntax highlighting, `Cmd+Enter` execution, and query history |
-| 💾 **Saved Queries** | Save, tag, and favourite your most-used SQL snippets |
-| 🔖 **Bookmarks** | Bookmark tables and saved queries for one-click access from the sidebar |
-| 🤖 **AI SQL Shell** | Natural language → SQL powered by [OpenRouter](https://openrouter.ai) (optional). Never auto-runs queries. |
-| 🛡️ **SQL Safety Guard** | Classifies every query as `safe`, `needs_confirmation`, or `dangerous` before execution |
-| 📜 **Query History** | Automatically logs every query execution with timing and row count |
+| Feature                   | Description                                                                                                |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| 🔌 **Connection Manager** | Add, edit, test, and delete multiple Postgres connections with encrypted credential storage                |
+| 🗂️ **Schema Explorer**    | Browse schemas, tables, and columns with PK/FK indicators in a collapsible sidebar                         |
+| 🔍 **Table Browser**      | Page through table data, sort columns, apply filters, and inspect rows as JSON                             |
+| 📝 **SQL Editor**         | Full-featured CodeMirror 6 editor with syntax highlighting, `Cmd+Enter` execution, and query history       |
+| 💾 **Saved Queries**      | Save, tag, and favourite your most-used SQL snippets                                                       |
+| 🔖 **Bookmarks**          | Bookmark tables and saved queries for one-click access from the sidebar                                    |
+| 🤖 **AI SQL Shell**       | Natural language → SQL powered by [OpenRouter](https://openrouter.ai) (optional). Never auto-runs queries. |
+| 🛡️ **SQL Safety Guard**   | Classifies every query as `safe`, `needs_confirmation`, or `dangerous` before execution                    |
+| 📜 **Query History**      | Automatically logs every query execution with timing and row count                                         |
 
 ---
 
 ## 📸 Screenshots
 
 ### SQL Editor with Results
+
 ![SQL Editor showing a JOIN query with results grid](docs/screenshot-sql-editor.png)
 
 ### AI SQL Assistant
+
 ![AI Assistant panel generating SQL from a natural language prompt](docs/screenshot-ai-shell.png)
 
 ### Table Browser
+
 ![Table Browser showing filtered data with JSON row inspector](docs/screenshot-table-browser.png)
 
 ---
@@ -51,16 +54,16 @@ PG Workbench is a **free, open-source PostgreSQL database client** that runs ent
 
 ### Prerequisites
 
-| Tool | Version | Notes |
-|---|---|---|
-| [Node.js](https://nodejs.org) | v18+ | v22 recommended |
-| [pnpm](https://pnpm.io/installation) | v9+ | `npm install -g pnpm` |
-| [PostgreSQL](https://www.postgresql.org/download/) | v13+ | Must be running locally |
+| Tool                                               | Version | Notes                   |
+| -------------------------------------------------- | ------- | ----------------------- |
+| [Node.js](https://nodejs.org)                      | v18+    | v22 recommended         |
+| [pnpm](https://pnpm.io/installation)               | v9+     | `npm install -g pnpm`   |
+| [PostgreSQL](https://www.postgresql.org/download/) | v13+    | Must be running locally |
 
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/your-username/pg-workbench.git
+git clone https://github.com/ajayar/pg-workbench.git
 cd pg-workbench
 ```
 
@@ -93,43 +96,16 @@ OPENROUTER_MODEL=openai/gpt-4o-mini
 pnpm install
 ```
 
-### 4. (Optional) Seed a test database
-
-If you want sample data to explore right away, run the seed script. This creates a `pg_workbench` database with realistic test data (organizations, users, orders, products, events — 1,700+ rows):
-
-```bash
-# Make sure Postgres is running first
-pnpm db:test:seed
-```
-
-> The seed script connects using `DATABASE_URL` from your `.env`. The default `postgresql://postgres:postgres@localhost:5432/pg_workbench` works with a fresh local Postgres install.
-
-### 5. Start the app
+### 4. Start the app
 
 ```bash
 pnpm dev
 ```
 
-| Service | URL |
-|---|---|
-| Web App | http://localhost:5177 |
+| Service    | URL                              |
+| ---------- | -------------------------------- |
+| Web App    | http://localhost:5177            |
 | API Health | http://localhost:5057/api/health |
-
----
-
-## 🐳 Docker (Test Database Only)
-
-A `docker-compose.yml` is included if you want a clean, isolated Postgres instance for testing:
-
-```bash
-docker compose up -d
-```
-
-This starts a Postgres 16 container on port **55432** (to avoid conflicts with any local Postgres). Then seed it:
-
-```bash
-DATABASE_URL=postgresql://postgres:postgres@localhost:55432/pgworkbench_agent_test pnpm db:test:seed
-```
 
 ---
 
@@ -162,8 +138,6 @@ pg-workbench/
 │   └── shared/           # Shared TypeScript types and validators
 ├── docs/                 # Architecture docs and screenshots
 ├── data/                 # SQLite metadata DB (auto-created, git-ignored)
-├── docker/               # SQL seed file for test database
-├── docker-compose.yml    # Optional Postgres test container
 ├── .env.example          # Environment variable template
 └── pnpm-workspace.yaml   # pnpm monorepo config
 ```
@@ -177,60 +151,60 @@ The backend exposes a REST API at `http://localhost:5057/api`.
 <details>
 <summary><strong>Connections</strong></summary>
 
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET` | `/api/connections` | List all saved connections |
-| `POST` | `/api/connections` | Create a new connection |
-| `PUT` | `/api/connections/:id` | Update a connection |
-| `DELETE` | `/api/connections/:id` | Delete a connection |
-| `POST` | `/api/connections/test` | Test connection before saving |
-| `POST` | `/api/connections/:id/test` | Test an existing saved connection |
+| Method   | Endpoint                    | Description                       |
+| -------- | --------------------------- | --------------------------------- |
+| `GET`    | `/api/connections`          | List all saved connections        |
+| `POST`   | `/api/connections`          | Create a new connection           |
+| `PUT`    | `/api/connections/:id`      | Update a connection               |
+| `DELETE` | `/api/connections/:id`      | Delete a connection               |
+| `POST`   | `/api/connections/test`     | Test connection before saving     |
+| `POST`   | `/api/connections/:id/test` | Test an existing saved connection |
 
 </details>
 
 <details>
 <summary><strong>Schema Introspection</strong></summary>
 
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET` | `/api/connections/:id/databases` | List databases |
-| `GET` | `/api/connections/:id/schemas` | List schemas |
-| `GET` | `/api/connections/:id/schemas/:schema/tables` | List tables |
-| `GET` | `/api/connections/:id/schemas/:schema/tables/:table/columns` | List columns |
-| `GET` | `/api/connections/:id/schema-context` | Full schema context for AI |
-| `GET` | `/api/connections/:id/table-rows` | Paginated table rows with filtering |
+| Method | Endpoint                                                     | Description                         |
+| ------ | ------------------------------------------------------------ | ----------------------------------- |
+| `GET`  | `/api/connections/:id/databases`                             | List databases                      |
+| `GET`  | `/api/connections/:id/schemas`                               | List schemas                        |
+| `GET`  | `/api/connections/:id/schemas/:schema/tables`                | List tables                         |
+| `GET`  | `/api/connections/:id/schemas/:schema/tables/:table/columns` | List columns                        |
+| `GET`  | `/api/connections/:id/schema-context`                        | Full schema context for AI          |
+| `GET`  | `/api/connections/:id/table-rows`                            | Paginated table rows with filtering |
 
 </details>
 
 <details>
 <summary><strong>Query Execution</strong></summary>
 
-| Method | Endpoint | Description |
-|---|---|---|
-| `POST` | `/api/connections/:id/query` | Execute a SQL query |
+| Method | Endpoint                                  | Description                      |
+| ------ | ----------------------------------------- | -------------------------------- |
+| `POST` | `/api/connections/:id/query`              | Execute a SQL query              |
 | `POST` | `/api/connections/:id/query/safety-check` | Pre-check a query's safety level |
-| `GET` | `/api/query-history` | List query history |
+| `GET`  | `/api/query-history`                      | List query history               |
 
 </details>
 
 <details>
 <summary><strong>Saved Queries & Bookmarks</strong></summary>
 
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET/POST` | `/api/saved-queries` | List or create saved queries |
+| Method       | Endpoint                 | Description                    |
+| ------------ | ------------------------ | ------------------------------ |
+| `GET/POST`   | `/api/saved-queries`     | List or create saved queries   |
 | `PUT/DELETE` | `/api/saved-queries/:id` | Update or delete a saved query |
-| `GET/POST` | `/api/bookmarks` | List or create bookmarks |
-| `DELETE` | `/api/bookmarks/:id` | Delete a bookmark |
+| `GET/POST`   | `/api/bookmarks`         | List or create bookmarks       |
+| `DELETE`     | `/api/bookmarks/:id`     | Delete a bookmark              |
 
 </details>
 
 <details>
 <summary><strong>AI</strong></summary>
 
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET` | `/api/ai/config` | Check if AI is configured |
+| Method | Endpoint               | Description                                 |
+| ------ | ---------------------- | ------------------------------------------- |
+| `GET`  | `/api/ai/config`       | Check if AI is configured                   |
 | `POST` | `/api/ai/generate-sql` | Generate SQL from a natural language prompt |
 
 </details>
@@ -262,7 +236,7 @@ PG Workbench is local-first by design:
 - [ ] **Connection SSH tunneling** — connect via SSH bastion hosts
 - [ ] **Dark/Light theme toggle**
 
-Have a feature idea? [Open an issue](https://github.com/your-username/pg-workbench/issues) or [start a discussion](https://github.com/your-username/pg-workbench/discussions)!
+Have a feature idea? [Open an issue](https://github.com/ajayar/pg-workbench/issues) or [start a discussion](https://github.com/ajayar/pg-workbench/discussions)!
 
 ---
 
@@ -271,6 +245,7 @@ Have a feature idea? [Open an issue](https://github.com/your-username/pg-workben
 Contributions are welcome and appreciated! Please read [CONTRIBUTING.md](CONTRIBUTING.md) to get started.
 
 **Quick contribution checklist:**
+
 1. Fork the repo and create a feature branch
 2. Make your changes (follow existing code style)
 3. Run `pnpm dev` and verify things work

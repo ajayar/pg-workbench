@@ -32,7 +32,7 @@ This project follows a simple rule: **be kind and respectful**. We welcome contr
 1. **Fork** this repository on GitHub
 2. **Clone** your fork locally:
    ```bash
-   git clone https://github.com/YOUR_USERNAME/pg-workbench.git
+   git clone https://github.com/ajayar/pg-workbench.git
    cd pg-workbench
    ```
 3. **Add upstream** remote:
@@ -48,10 +48,12 @@ This project follows a simple rule: **be kind and respectful**. We welcome contr
 ### Reporting Bugs
 
 Before submitting a bug report, please:
-- Check the [existing issues](https://github.com/your-username/pg-workbench/issues) to avoid duplicates
+
+- Check the [existing issues](https://github.com/ajayar/pg-workbench/issues) to avoid duplicates
 - Make sure you're on the latest version
 
 When filing a bug report, include:
+
 - **What happened** vs **what you expected**
 - **Steps to reproduce**
 - Your OS, Node.js version, and Postgres version
@@ -60,6 +62,7 @@ When filing a bug report, include:
 ### Suggesting Features
 
 Feature requests are welcome! Please open an issue and:
+
 - Clearly describe the feature and the problem it solves
 - Explain why it fits the project's philosophy (local-first, Postgres-only, simple)
 - Note that PG Workbench intentionally avoids: cloud sync, multi-user auth, non-Postgres databases
@@ -76,6 +79,7 @@ Feature requests are welcome! Please open an issue and:
 5. Fill out the PR template with a clear description of what changed and why
 
 **PR guidelines:**
+
 - Keep PRs focused — one feature/fix per PR
 - Include screenshots for any UI changes
 - Reference related issues with `Closes #123`
@@ -99,26 +103,23 @@ pnpm install
 # 2. Copy env file
 cp .env.example .env
 
-# 3. (Optional) Seed a test database
-pnpm db:test:seed
-
-# 4. Start the dev servers
+# 3. Start the dev servers
 pnpm dev
 ```
 
 The app will be available at:
+
 - Frontend: http://localhost:5177
 - API: http://localhost:5057
 
 ### Useful Commands
 
-| Command | Description |
-|---|---|
-| `pnpm dev` | Start both frontend and backend |
-| `pnpm dev:web` | Start only the React frontend |
-| `pnpm dev:api` | Start only the Express backend |
-| `pnpm db:test:seed` | Seed test Postgres database |
-| `pnpm --filter @pg-workbench/shared build` | Build the shared types package |
+| Command                                    | Description                     |
+| ------------------------------------------ | ------------------------------- |
+| `pnpm dev`                                 | Start both frontend and backend |
+| `pnpm dev:web`                             | Start only the React frontend   |
+| `pnpm dev:api`                             | Start only the Express backend  |
+| `pnpm --filter @pg-workbench/shared build` | Build the shared types package  |
 
 ### Building for production
 
@@ -157,14 +158,16 @@ See [AGENTS.md](AGENTS.md) for a detailed architectural overview.
 - **Async/await** over promise chains
 - **Explicit error handling** — catch errors and return meaningful messages
 - **Security-first** — never log or return passwords; use `CredentialManager` for credential operations
-- **Comment the non-obvious** — explain the *why*, not the *what*
+- **Comment the non-obvious** — explain the _why_, not the _what_
 
 For the frontend (`App.tsx`):
+
 - Follow the existing React hooks patterns (`useState`, `useEffect`)
 - Use Tailwind CSS utility classes (already configured)
 - Lucide React for icons
 
 For the backend (Express routes):
+
 - Handle errors with `try/catch` and return `{ error: string }` with appropriate HTTP status codes
 - Validate input before processing
 - Keep routes thin — move logic into service files
@@ -184,6 +187,7 @@ type(scope): short description
 ```
 
 **Types:**
+
 - `feat` — new feature
 - `fix` — bug fix
 - `docs` — documentation only
@@ -193,6 +197,7 @@ type(scope): short description
 - `chore` — build scripts, dependency updates
 
 **Examples:**
+
 ```
 feat(table-browser): add CSV export button
 fix(ai): handle OpenRouter timeout gracefully
@@ -204,9 +209,10 @@ refactor(api): extract connection mapper to shared helper
 
 ## Good First Issues
 
-If you're new to the project, look for issues tagged [`good first issue`](https://github.com/your-username/pg-workbench/labels/good%20first%20issue). These are well-scoped tasks that don't require deep knowledge of the codebase.
+If you're new to the project, look for issues tagged [`good first issue`](https://github.com/ajayar/pg-workbench/labels/good%20first%20issue). These are well-scoped tasks that don't require deep knowledge of the codebase.
 
 Some areas that need help:
+
 - **Refactoring `App.tsx`** into smaller components
 - **Writing tests** with Vitest
 - **Improving error messages** across the UI

@@ -1,9 +1,9 @@
 import { useState, useEffect } from 'react';
 import { 
-  Database, Terminal, HelpCircle, Server, 
+  Database, Terminal, HelpCircle, 
   Activity, CheckCircle2, AlertCircle, Plus, 
   Trash2, Edit3, RefreshCw, X, ShieldAlert,
-  Play, History, FileText, LayoutGrid,
+  Play, History, FileText,
   Filter, ArrowUpDown, ChevronUp, ChevronDown,
   ChevronLeft, ChevronRight, Link as LinkIcon, Copy, Eye,
   Columns, Star, Bookmark, Sparkles, Send, Settings
@@ -11,12 +11,6 @@ import {
 import CodeMirror from '@uiw/react-codemirror';
 import { sql as sqlLanguage } from '@codemirror/lang-sql';
 import { Connection, TableMetadata, ColumnMetadata, QueryHistory, QueryExecutionResult, SavedQuery, Bookmark as BookmarkType } from '@pg-workbench/shared';
-
-interface HealthData {
-  status: string;
-  timestamp: string;
-  service: string;
-}
 
 const API_BASE = 'http://localhost:5057/api';
 
@@ -100,8 +94,6 @@ function App() {
   // Connections and health states
   const [connections, setConnections] = useState<Connection[]>([]);
   const [activeConnId, setActiveConnId] = useState<string | null>(null);
-  const [health, setHealth] = useState<HealthData | null>(null);
-  const [healthError, setHealthError] = useState<string | null>(null);
   
   // Databases state
   const [databases, setDatabases] = useState<string[]>([]);
@@ -184,11 +176,9 @@ function App() {
   // Selected Row State for JSON Sidebar
   const [selectedRow, setSelectedRow] = useState<any | null>(null);
 
-  // Sidebar Collapsible States
-  const [connectionsCollapsed, setConnectionsCollapsed] = useState(false);
-  const [bookmarksCollapsed, setBookmarksCollapsed] = useState(false);
-  const [schemaExplorerCollapsed, setSchemaExplorerCollapsed] = useState(false);
+  // Sidebar States
   const [expandedBookmarkDbs, setExpandedBookmarkDbs] = useState<Record<string, boolean>>({});
+  const [sidebarTab, setSidebarTab] = useState<'connections' | 'bookmarks'>('connections');
 
   const handleOpenTableTab = (schema: string, tableName: string, initialFilter?: any, databaseName?: string) => {
     const dbName = databaseName || selectedDatabase;
@@ -259,8 +249,8 @@ function App() {
   const [formData, setFormData] = useState({
     name: '',
     host: 'localhost',
-    port: 55432,
-    database: 'pgworkbench_agent_test',
+    port: 5432,
+    database: 'postgres',
     username: 'postgres',
     password: '',
     sslMode: 'disable' as Connection['sslMode']
@@ -499,11 +489,8 @@ function App() {
     try {
       const response = await fetch(`${API_BASE}/health`);
       if (!response.ok) throw new Error();
-      const data = await response.json();
-      setHealth(data);
-      setHealthError(null);
     } catch (err) {
-      setHealthError('Failed to connect to backend API');
+      console.warn('Failed to connect to backend API');
     }
   };
 
@@ -825,7 +812,7 @@ function App() {
     setFormData({
       name: '',
       host: 'localhost',
-      port: 55432,
+      port: 5432,
       database: 'postgres',
       username: 'postgres',
       password: '',
@@ -994,29 +981,18 @@ function App() {
       {/* Header */}
       <header className="border-b border-slate-800/50 bg-[#080d1a]/70 backdrop-blur-md sticky top-0 z-40 px-6 py-3 flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <div className="h-9 w-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-500/20">
-            <Database className="h-5 w-5 text-white" />
+          <div className="h-9 w-9 rounded-xl overflow-hidden flex items-center justify-center shadow-lg shadow-indigo-500/20">
+            <img src="/favicon.png" alt="PG Workbench Logo" className="h-full w-full object-cover" />
           </div>
           <div>
-            <h1 className="text-lg font-bold tracking-tight bg-gradient-to-r from-white via-slate-100 to-slate-400 bg-clip-text text-transparent">
-              pg-workbench
+            <h1 className="text-lg font-bold tracking-tight bg-gradient-to-r from-white via-slate-100 to-slate-400 bg-clip-text text-transparent uppercase">
+              PG WORKBENCH
             </h1>
-            <span className="text-[9px] text-indigo-400 font-mono tracking-wider">MVP ENVIRONMENT</span>
           </div>
         </div>
         
         {/* Active connection display */}
         <div className="flex items-center gap-4">
-          {healthError ? (
-            <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-950/20 border border-red-900/30 text-xs text-red-400 font-mono">
-              <AlertCircle className="h-3 w-3" /> API Offline
-            </div>
-          ) : health ? (
-            <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-900 border border-slate-800/80 text-xs font-mono text-indigo-400" title={health.service}>
-              <Server className="h-3 w-3" /> API Online
-            </div>
-          ) : null}
-
           {activeConnection ? (
             <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900 border border-slate-800/80 text-xs font-mono text-emerald-400 shadow-sm shadow-emerald-500/5">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
@@ -1028,11 +1004,6 @@ function App() {
               No Connection Selected
             </div>
           )}
-          
-          <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900 border border-slate-800/80 text-xs font-mono">
-            <span className="h-1.5 w-1.5 rounded-full bg-green-400"></span>
-            LOCAL-FIRST
-          </div>
 
           <button
             onClick={handleOpenSettingsModal}
@@ -1049,441 +1020,428 @@ function App() {
       <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden">
         
         {/* Sidebar: Connections & Introspection Panel */}
-        <aside className="w-full lg:w-80 border-r border-slate-900/80 bg-[#080d1a]/40 p-4 flex flex-col gap-4 min-h-0 shrink-0 overflow-y-auto">
-          {/* Connections Header */}
-          <div className="space-y-3">
-            <div 
-              onClick={() => setConnectionsCollapsed(!connectionsCollapsed)}
-              className="flex items-center justify-between cursor-pointer select-none group/conn-header"
+        <aside className="w-full lg:w-80 border-r border-slate-900/80 bg-[#080d1a]/40 p-4 flex flex-col gap-3 min-h-0 shrink-0 overflow-hidden">
+          {/* Sidebar Tab Switcher */}
+          <div className="flex border-b border-slate-800/80 shrink-0 -mx-4 -mt-4 mb-2">
+            <button
+              onClick={() => setSidebarTab('connections')}
+              className={`flex-1 flex items-center justify-center gap-1.5 py-2.5 text-xs font-semibold border-b-2 transition-all cursor-pointer ${
+                sidebarTab === 'connections'
+                  ? 'border-indigo-500 text-slate-200 bg-indigo-500/5'
+                  : 'border-transparent text-slate-500 hover:text-slate-350 hover:bg-slate-900/10'
+              }`}
             >
-              <h2 className="text-[10px] font-bold text-slate-500 tracking-wider uppercase flex items-center gap-1.5 hover:text-slate-350 transition-colors">
-                <span className={`text-[9px] text-slate-500 transform transition-transform duration-100 w-2.5 text-center ${!connectionsCollapsed ? 'rotate-90' : ''}`}>
-                  ▶
-                </span>
-                Connections
-              </h2>
-              <button 
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleOpenCreateModal();
-                }}
-                className="p-1 bg-indigo-600/90 hover:bg-indigo-600 active:scale-95 text-white rounded-lg flex items-center justify-center shadow transition-all shrink-0"
-                title="Add Connection"
-              >
-                <Plus className="h-3.5 w-3.5" />
-              </button>
-            </div>
+              <Database className="h-3.5 w-3.5" />
+              Connections
+            </button>
+            <button
+              onClick={() => setSidebarTab('bookmarks')}
+              className={`flex-1 flex items-center justify-center gap-1.5 py-2.5 text-xs font-semibold border-b-2 transition-all cursor-pointer ${
+                sidebarTab === 'bookmarks'
+                  ? 'border-indigo-500 text-slate-200 bg-indigo-500/5'
+                  : 'border-transparent text-slate-500 hover:text-slate-350 hover:bg-slate-900/10'
+              }`}
+            >
+              <Bookmark className="h-3.5 w-3.5" />
+              Bookmarks
+            </button>
+          </div>
 
-            {/* Connection List */}
-            {!connectionsCollapsed && (
-              <div className="max-h-[220px] overflow-y-auto space-y-2 pr-1 custom-scrollbar">
-              {uiLoading ? (
-                <div className="text-center py-4 text-slate-500">
-                  <RefreshCw className="h-4 w-4 mx-auto mb-1 text-indigo-400 animate-spin" />
-                  <p className="text-[10px]">Loading...</p>
-                </div>
-              ) : connections.length === 0 ? (
-                <div className="text-center py-4 rounded-xl border border-dashed border-slate-800/60 text-slate-500">
-                  <p className="text-[10px]">No saved connections.</p>
-                  <button
-                    onClick={handleOpenCreateModal}
-                    className="mt-1 text-[10px] font-bold text-indigo-400 hover:text-indigo-300"
-                  >
-                    Add Now
-                  </button>
-                </div>
-              ) : (
-                connections.map(conn => {
-                  const isActive = conn.id === activeConnId;
-                  const isTesting = (conn as any).isTesting;
-                  
-                  return (
-                    <div 
-                      key={conn.id}
-                      onClick={() => handleSelectConnection(conn.id)}
-                      className={`group relative overflow-hidden rounded-xl border px-3 py-2 transition-all cursor-pointer flex flex-col justify-between gap-1.5 ${
-                        isActive 
-                          ? 'border-indigo-500/40 bg-indigo-950/10' 
-                          : 'border-slate-800/60 hover:border-slate-700/60 bg-slate-950/20'
-                      }`}
+          {sidebarTab === 'connections' ? (
+            <div className="flex-1 flex flex-col gap-3 min-h-0 overflow-hidden">
+              {/* Saved Connections Header */}
+              <div className="flex items-center justify-between shrink-0">
+                <span className="text-[10px] font-bold text-slate-500 tracking-wider uppercase">Saved Connections</span>
+                <button 
+                  onClick={handleOpenCreateModal}
+                  className="p-1 bg-indigo-600/90 hover:bg-indigo-600 active:scale-95 text-white rounded-lg flex items-center justify-center shadow transition-all shrink-0 cursor-pointer"
+                  title="Add Connection"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              {/* Connection List */}
+              <div className="max-h-[180px] overflow-y-auto space-y-1.5 pr-1 custom-scrollbar shrink-0">
+                {uiLoading ? (
+                  <div className="text-center py-4 text-slate-500">
+                    <RefreshCw className="h-4 w-4 mx-auto mb-1 text-indigo-400 animate-spin" />
+                    <p className="text-[10px]">Loading...</p>
+                  </div>
+                ) : connections.length === 0 ? (
+                  <div className="text-center py-4 rounded-xl border border-dashed border-slate-800/60 text-slate-500">
+                    <p className="text-[10px]">No saved connections.</p>
+                    <button
+                      onClick={handleOpenCreateModal}
+                      className="mt-1 text-[10px] font-bold text-indigo-400 hover:text-indigo-300"
                     >
-                      {isActive && (
-                        <div className="absolute top-0 left-0 w-0.5 h-full bg-indigo-500"></div>
-                      )}
-                      
-                      <div className="flex items-start justify-between">
-                        <div className="flex gap-2">
-                          <Database className={`h-4 w-4 mt-0.5 ${isActive ? 'text-indigo-400' : 'text-slate-400'}`} />
-                          <div className="min-w-0">
-                            <h4 className="text-xs font-semibold text-slate-200 group-hover:text-white transition-colors truncate max-w-[140px]">
+                      Add Now
+                    </button>
+                  </div>
+                ) : (
+                  connections.map(conn => {
+                    const isActive = conn.id === activeConnId;
+                    const isTesting = (conn as any).isTesting;
+                    
+                    return (
+                      <div 
+                        key={conn.id}
+                        onClick={() => handleSelectConnection(conn.id)}
+                        className={`group relative overflow-hidden rounded-lg border px-2.5 py-1.5 transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                          isActive 
+                            ? 'border-indigo-500/40 bg-indigo-950/10' 
+                            : 'border-slate-800/60 hover:border-slate-700/60 bg-slate-950/20'
+                        }`}
+                      >
+                        {isActive && (
+                          <div className="absolute top-0 left-0 w-0.5 h-full bg-indigo-500"></div>
+                        )}
+                        
+                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                          <Database className={`h-3.5 w-3.5 shrink-0 ${isActive ? 'text-indigo-400' : 'text-slate-400'}`} />
+                          <div className="flex items-baseline gap-1.5 min-w-0">
+                            <span className="text-xs font-semibold text-slate-200 group-hover:text-white transition-colors truncate">
                               {conn.name}
-                            </h4>
-                            <p className="text-[9px] text-slate-500 font-mono">
-                              {conn.host}:{conn.port}
-                            </p>
+                            </span>
+                            <span className="text-[9px] text-slate-500 font-mono truncate max-w-[80px]">
+                              {conn.host}
+                            </span>
                           </div>
                         </div>
-                        
-                        <span className={`text-[8px] font-mono px-1.5 py-0.2 rounded-full ${
-                          isActive 
-                            ? 'bg-indigo-500/10 text-indigo-400' 
-                            : 'bg-slate-900 text-slate-500'
-                        }`}>
-                          {conn.sslMode !== 'disable' ? 'SSL' : 'TCP'}
-                        </span>
-                      </div>
 
-                      <div className="flex items-center justify-end border-t border-slate-900/40 pt-1.5 mt-0.5">
-                        
-                        <div className="flex items-center gap-1 opacity-20 group-hover:opacity-100 transition-opacity">
+                        <div className="flex items-center gap-1 opacity-20 group-hover:opacity-100 transition-opacity shrink-0">
                           <button
                             onClick={(e) => handleTestSavedConnection(conn.id, e)}
                             disabled={isTesting}
-                            className="p-0.5 bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-200 rounded border border-slate-800"
-                            title="Test"
+                            className="p-0.5 hover:bg-slate-800 text-slate-400 hover:text-slate-200 rounded transition-colors"
+                            title="Test connection"
                           >
-                            <RefreshCw className={`h-2.5 w-2.5 ${isTesting ? 'animate-spin' : ''}`} />
+                            <RefreshCw className={`h-3 w-3 ${isTesting ? 'animate-spin' : ''}`} />
                           </button>
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
                               handleOpenEditModal(conn);
                             }}
-                            className="p-0.5 bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-200 rounded border border-slate-800"
-                            title="Edit"
+                            className="p-0.5 hover:bg-slate-800 text-slate-400 hover:text-slate-200 rounded transition-colors"
+                            title="Edit connection"
                           >
-                            <Edit3 className="h-2.5 w-2.5" />
+                            <Edit3 className="h-3 w-3" />
                           </button>
                           <button
                             onClick={(e) => handleDeleteConnection(conn.id, e)}
-                            className="p-0.5 bg-slate-900 hover:bg-red-950 hover:text-red-400 text-slate-400 rounded border border-slate-800"
-                            title="Delete"
+                            className="p-0.5 hover:bg-red-950/40 text-slate-400 hover:text-red-400 rounded transition-colors"
+                            title="Delete connection"
                           >
-                            <Trash2 className="h-2.5 w-2.5" />
+                            <Trash2 className="h-3 w-3" />
                           </button>
                         </div>
                       </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-            )}
-          </div>
-
-          {/* Bookmarks Section */}
-          {activeConnId && bookmarks.length > 0 && (() => {
-            const connBookmarks = bookmarks.filter(b => b.connectionId === activeConnId);
-            if (connBookmarks.length === 0) return null;
-            
-            // Group bookmarks by database name
-            const groupedBookmarks: Record<string, BookmarkType[]> = {};
-            connBookmarks.forEach(b => {
-              const dbName = b.databaseName || activeConnection?.database || 'postgres';
-              if (!groupedBookmarks[dbName]) {
-                groupedBookmarks[dbName] = [];
-              }
-              groupedBookmarks[dbName].push(b);
-            });
-
-            return (
-              <div className="border-t border-slate-800/60 pt-3 shrink-0">
-                <div 
-                  onClick={() => setBookmarksCollapsed(!bookmarksCollapsed)}
-                  className="flex items-center justify-between mb-2 cursor-pointer select-none"
-                >
-                  <h3 className="text-[10px] font-bold text-slate-500 tracking-wider uppercase flex items-center gap-1.5 hover:text-slate-350 transition-colors">
-                    <span className={`text-[9px] text-slate-500 transform transition-transform duration-100 w-2.5 text-center ${!bookmarksCollapsed ? 'rotate-90' : ''}`}>
-                      ▶
-                    </span>
-                    <Bookmark className="h-3.5 w-3.5 text-indigo-400" /> Bookmarks
-                  </h3>
-                </div>
-                
-                {!bookmarksCollapsed && (
-                  <div className="space-y-1.5 max-h-[200px] overflow-y-auto custom-scrollbar text-xs font-mono select-none mb-3 pr-1">
-                    {Object.entries(groupedBookmarks).map(([dbName, dbBookmarks]) => {
-                      const isDbExpanded = expandedBookmarkDbs[dbName] !== false;
-                      const firstBookmark = dbBookmarks[0];
-                      const conn = firstBookmark ? connections.find(c => c.id === firstBookmark.connectionId) : null;
-                      const connName = conn ? conn.name : '';
-                      return (
-                        <div key={dbName} className="space-y-0.5">
-                          {/* Database Node */}
-                          <div 
-                            onClick={() => {
-                              setExpandedBookmarkDbs(prev => ({
-                                ...prev,
-                                [dbName]: !prev[dbName]
-                              }));
-                            }}
-                            className="flex items-center gap-1.5 py-1 px-1.5 hover:bg-slate-900/60 rounded-lg cursor-pointer text-indigo-300 hover:text-indigo-200 transition-colors"
-                          >
-                            <span className={`text-[10px] text-slate-500 transform transition-transform duration-100 w-2.5 text-center ${isDbExpanded ? 'rotate-90' : ''}`}>
-                              ▶
-                            </span>
-                            <div className="flex items-baseline gap-1.5 truncate">
-                              <span className="font-semibold truncate">{dbName}</span>
-                              {connName && (
-                                <span className="text-[9px] text-indigo-400/70 font-normal shrink-0 font-sans" title={`Connection: ${connName}`}>
-                                  ({connName})
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                          
-                          {/* Bookmarks List in Database */}
-                          {isDbExpanded && (
-                            <div className="pl-3.5 border-l border-slate-800/80 ml-2 space-y-0.5">
-                              {dbBookmarks.map(b => {
-                                const isTable = b.type === 'table';
-                                return (
-                                  <div 
-                                    key={b.id}
-                                    onClick={() => {
-                                      if (isTable) {
-                                        handleOpenTableTab(b.schemaName!, b.tableName!, undefined, b.databaseName || undefined);
-                                      } else {
-                                        const q = savedQueries.find(sq => sq.id === b.savedQueryId);
-                                        if (q) {
-                                          setSql(q.sql);
-                                          setActiveTabId('query-editor');
-                                        }
-                                      }
-                                    }}
-                                    className="flex items-center justify-between py-1 px-1.5 hover:bg-slate-900/60 rounded-lg cursor-pointer text-slate-350 hover:text-white transition-colors animate-fade-in"
-                                  >
-                                    <div className="flex items-center gap-1.5 min-w-0">
-                                      {isTable ? (
-                                        <span className="text-blue-400 text-[10px]" title="Table Bookmark">📁</span>
-                                      ) : (
-                                        <span className="text-amber-400 text-[10px]" title="Query Bookmark">⚡</span>
-                                      )}
-                                      <div className="flex flex-col min-w-0">
-                                        <span className="truncate font-semibold text-slate-300 group-hover:text-white" title={b.label}>{b.label}</span>
-                                      </div>
-                                    </div>
-                                    <button
-                                      onClick={async (e) => {
-                                        e.stopPropagation();
-                                        try {
-                                          const response = await fetch(`${API_BASE}/bookmarks/${b.id}`, { method: 'DELETE' });
-                                          if (!response.ok) throw new Error();
-                                          await fetchBookmarks();
-                                        } catch (err) {
-                                          alert('Failed to remove bookmark');
-                                        }
-                                      }}
-                                      className="p-0.5 text-slate-500 hover:text-red-400 rounded hover:bg-slate-955 shrink-0"
-                                      title="Remove bookmark"
-                                    >
-                                      <X className="h-3 w-3" />
-                                    </button>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
+                    );
+                  })
                 )}
               </div>
-            );
-          })()}
 
-          {/* Schema Explorer */}
-          {activeConnId && (
-            <div className="border-t border-slate-800/60 pt-3 flex-1 flex flex-col min-h-0 overflow-hidden animate-fade-in">
-              <div 
-                onClick={() => setSchemaExplorerCollapsed(!schemaExplorerCollapsed)}
-                className="flex items-center justify-between mb-2 cursor-pointer select-none"
-              >
-                <h3 className="text-[10px] font-bold text-slate-500 tracking-wider uppercase flex items-center gap-1.5 hover:text-slate-350 transition-colors">
-                  <span className={`text-[9px] text-slate-500 transform transition-transform duration-100 w-2.5 text-center ${!schemaExplorerCollapsed ? 'rotate-90' : ''}`}>
-                    ▶
-                  </span>
-                  <LayoutGrid className="h-3.5 w-3.5 text-indigo-400" /> Schema Explorer
-                </h3>
-                <button 
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (selectedDatabase) {
-                      fetchSchemas(activeConnId, selectedDatabase);
-                    } else {
-                      fetchDatabases(activeConnId);
-                    }
-                  }}
-                  disabled={schemaLoading}
-                  className="p-1 text-slate-500 hover:text-slate-300 rounded hover:bg-slate-900 shrink-0"
-                  title="Refresh Explorer"
-                >
-                  <RefreshCw className={`h-3 w-3 ${schemaLoading ? 'animate-spin' : ''}`} />
-                </button>
-              </div>
-
-              {!schemaExplorerCollapsed && (
-                <>
-
-              {/* Database selection dropdown */}
-              {databases.length > 0 && (
-                <div className="mb-2 shrink-0">
-                  <select
-                    value={selectedDatabase}
-                    onChange={(e) => handleDatabaseChange(e.target.value)}
-                    className="w-full bg-slate-900/60 border border-slate-800/80 focus:border-indigo-500/80 text-xs rounded-lg py-1.5 px-2.5 focus:outline-none text-indigo-300 transition-all font-mono"
-                  >
-                    {databases.map(dbName => (
-                      <option key={dbName} value={dbName} className="bg-[#070b13] text-slate-200">
-                        {dbName}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              {/* Filter tables text box */}
-              <div className="mb-3 shrink-0">
-                <div className="relative">
-                  <input
-                    type="text"
-                    placeholder="Filter tables..."
-                    value={tableFilterQuery}
-                    onChange={(e) => setTableFilterQuery(e.target.value)}
-                    className="w-full bg-slate-900/40 border border-slate-800/80 focus:border-indigo-500/80 text-[11px] rounded-lg py-1.5 pl-7 pr-6 text-slate-200 focus:outline-none transition-all font-mono"
-                  />
-                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500 text-xs pointer-events-none">🔍</span>
-                  {tableFilterQuery && (
-                    <button
-                      onClick={() => setTableFilterQuery('')}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 text-[10px]"
+              {/* Schema Explorer */}
+              {activeConnId && (
+                <div className="border-t border-slate-800/60 pt-3 flex-1 flex flex-col min-h-0 overflow-hidden animate-fade-in">
+                  <div className="flex items-center justify-between mb-2 shrink-0">
+                    <span className="text-[10px] font-bold text-slate-500 tracking-wider uppercase">Schema Explorer</span>
+                    <button 
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (selectedDatabase) {
+                          fetchSchemas(activeConnId, selectedDatabase);
+                        } else {
+                          fetchDatabases(activeConnId);
+                        }
+                      }}
+                      disabled={schemaLoading}
+                      className="p-1 text-slate-500 hover:text-slate-350 rounded shrink-0 cursor-pointer"
+                      title="Refresh Explorer"
                     >
-                      ✕
+                      <RefreshCw className={`h-3 w-3 ${schemaLoading ? 'animate-spin' : ''}`} />
                     </button>
+                  </div>
+
+                  {/* Database selection dropdown */}
+                  {databases.length > 0 && (
+                    <div className="mb-2 shrink-0">
+                      <select
+                        value={selectedDatabase}
+                        onChange={(e) => handleDatabaseChange(e.target.value)}
+                        className="w-full bg-slate-900/60 border border-slate-800/80 focus:border-indigo-500/80 text-xs rounded-lg py-1.5 px-2.5 focus:outline-none text-indigo-300 transition-all font-mono"
+                      >
+                        {databases.map(dbName => (
+                          <option key={dbName} value={dbName} className="bg-[#070b13] text-slate-200">
+                            {dbName}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   )}
-                </div>
-              </div>
-              
-              {schemaLoading && schemas.length === 0 ? (
-                <div className="text-center py-6 text-xs text-slate-500">
-                  <RefreshCw className="h-4 w-4 mx-auto mb-1 animate-spin text-slate-600" />
-                  Loading database structure...
-                </div>
-              ) : schemas.length === 0 ? (
-                <div className="text-center py-4 text-xs text-slate-500 italic">No schemas found</div>
-              ) : (
-                <div className="flex-1 overflow-y-auto space-y-1.5 text-xs font-mono select-none pr-1 custom-scrollbar">
-                  {schemas.map(schema => {
-                    const isSchemaExpanded = !!expandedSchemas[schema];
-                    const tables = tablesBySchema[schema] || [];
-                    
-                    const filteredTables = tables.filter(table =>
-                      table.name.toLowerCase().includes(tableFilterQuery.toLowerCase())
-                    );
-                    
-                    return (
-                      <div key={schema} className="space-y-0.5">
-                        {/* Schema Node */}
-                        <div 
-                          onClick={() => {
-                            setExpandedSchemas(prev => {
-                              const next = { ...prev, [schema]: !prev[schema] };
-                              if (next[schema] && !tablesBySchema[schema]) {
-                                fetchTables(activeConnId, schema, selectedDatabase);
-                              }
-                              return next;
-                            });
-                          }}
-                          className="flex items-center gap-1.5 py-1 px-1.5 hover:bg-slate-900/60 rounded-lg cursor-pointer text-indigo-300 hover:text-indigo-200 transition-colors"
+
+                  {/* Filter tables text box */}
+                  <div className="mb-3 shrink-0">
+                    <div className="relative">
+                      <input
+                        type="text"
+                        placeholder="Filter tables..."
+                        value={tableFilterQuery}
+                        onChange={(e) => setTableFilterQuery(e.target.value)}
+                        className="w-full bg-slate-900/40 border border-slate-800/80 focus:border-indigo-500/80 text-[11px] rounded-lg py-1.5 pl-7 pr-6 text-slate-200 focus:outline-none transition-all font-mono"
+                      />
+                      <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500 text-xs pointer-events-none">🔍</span>
+                      {tableFilterQuery && (
+                        <button
+                          onClick={() => setTableFilterQuery('')}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-355 text-[10px]"
                         >
-                          <span className={`text-[10px] text-slate-500 transform transition-transform duration-100 w-2.5 text-center ${isSchemaExpanded ? 'rotate-90' : ''}`}>
-                            ▶
-                          </span>
-                          <span className="font-semibold">{schema}</span>
-                        </div>
+                          ✕
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  
+                  {schemaLoading && schemas.length === 0 ? (
+                    <div className="text-center py-6 text-xs text-slate-500">
+                      <RefreshCw className="h-4 w-4 mx-auto mb-1 animate-spin text-slate-600" />
+                      Loading database structure...
+                    </div>
+                  ) : schemas.length === 0 ? (
+                    <div className="text-center py-4 text-xs text-slate-500 italic">No schemas found</div>
+                  ) : (
+                    <div className="flex-1 overflow-y-auto space-y-1.5 text-xs font-mono select-none pr-1 custom-scrollbar">
+                      {schemas.map(schema => {
+                        const isSchemaExpanded = !!expandedSchemas[schema];
+                        const tables = tablesBySchema[schema] || [];
                         
-                        {/* Tables List */}
-                        {isSchemaExpanded && (
-                          <div className="pl-3.5 border-l border-slate-800/80 ml-2 space-y-0.5">
-                            {filteredTables.length === 0 ? (
-                              <div className="text-[10px] text-slate-600 italic py-0.5 px-2">
-                                {tables.length === 0 ? 'No tables' : 'No matching tables'}
-                              </div>
-                            ) : (
-                              filteredTables.map(table => {
-                                const key = `${schema}.${table.name}`;
-                                const isTableExpanded = !!expandedTables[key];
-                                const columns = columnsByTable[key] || [];
-                                
-                                return (
-                                  <div key={table.name} className="space-y-0.5">
-                                    {/* Table Node */}
-                                    <div className="flex items-center justify-between py-0.5 px-1.5 hover:bg-slate-955/60 rounded cursor-pointer text-slate-350 hover:text-slate-100 group/table-node animate-fade-in">
-                                      <div 
-                                        onClick={() => handleOpenTableTab(schema, table.name, undefined, selectedDatabase)}
-                                        className="flex-1 flex items-center gap-1.5 truncate"
-                                      >
-                                        <span className="truncate text-indigo-100 hover:text-white" title={table.name}>{table.name}</span>
-                                      </div>
-                                      
-                                      <button
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          setExpandedTables(prev => {
-                                            const next = { ...prev, [key]: !prev[key] };
-                                            if (next[key] && !columnsByTable[key]) {
-                                              fetchColumns(activeConnId, schema, table.name, selectedDatabase);
-                                            }
-                                            return next;
-                                          });
-                                        }}
-                                        className="p-0.5 text-slate-500 hover:text-slate-300 shrink-0"
-                                        title="Show Columns"
-                                      >
-                                        <span className={`text-[8px] block transform transition-transform duration-100 w-2.5 text-center ${isTableExpanded ? 'rotate-90' : ''}`}>
-                                          ▶
-                                        </span>
-                                      </button>
-                                    </div>
+                        const filteredTables = tables.filter(table =>
+                          table.name.toLowerCase().includes(tableFilterQuery.toLowerCase())
+                        );
+                        
+                        return (
+                          <div key={schema} className="space-y-0.5">
+                            {/* Schema Node */}
+                            <div 
+                              onClick={() => {
+                                setExpandedSchemas(prev => {
+                                  const next = { ...prev, [schema]: !prev[schema] };
+                                  if (next[schema] && !tablesBySchema[schema]) {
+                                    fetchTables(activeConnId, schema, selectedDatabase);
+                                  }
+                                  return next;
+                                });
+                              }}
+                              className="flex items-center gap-1.5 py-1 px-1.5 hover:bg-slate-900/60 rounded-lg cursor-pointer text-indigo-300 hover:text-indigo-200 transition-colors"
+                            >
+                              <span className={`text-[10px] text-slate-500 transform transition-transform duration-100 w-2.5 text-center ${isSchemaExpanded ? 'rotate-90' : ''}`}>
+                                ▶
+                              </span>
+                              <span className="font-semibold">{schema}</span>
+                            </div>
+                            
+                            {/* Tables List */}
+                            {isSchemaExpanded && (
+                              <div className="pl-3.5 border-l border-slate-800/80 ml-2 space-y-0.5">
+                                {filteredTables.length === 0 ? (
+                                  <div className="text-[10px] text-slate-600 italic py-0.5 px-2">
+                                    {tables.length === 0 ? 'No tables' : 'No matching tables'}
+                                  </div>
+                                ) : (
+                                  filteredTables.map(table => {
+                                    const key = `${schema}.${table.name}`;
+                                    const isTableExpanded = !!expandedTables[key];
+                                    const columns = columnsByTable[key] || [];
                                     
-                                    {/* Columns List */}
-                                    {isTableExpanded && (
-                                      <div className="pl-3.5 border-l border-slate-800/40 ml-1.5 space-y-0.5">
-                                        {columns.length === 0 ? (
-                                          <div className="text-[9px] text-slate-600 italic py-0.5">Loading...</div>
-                                        ) : (
-                                          columns.map(col => (
-                                            <div 
-                                              key={col.name} 
-                                              className="flex items-center justify-between py-0.5 px-1 hover:bg-slate-900/30 rounded text-slate-400 group text-[11px]"
-                                            >
-                                              <span className="truncate mr-1 flex items-center gap-0.5">
-                                                {col.isPrimaryKey && <span className="text-amber-400 text-[9px] scale-90" title="Primary Key">🔑</span>}
-                                                {col.isForeignKey && <span className="text-blue-400 text-[9px] scale-90" title="Foreign Key">🔗</span>}
-                                                <span className="group-hover:text-slate-200 truncate" title={col.name}>{col.name}</span>
-                                              </span>
-                                              <span className="text-[9px] text-slate-600 font-normal shrink-0" title={col.dataType}>
-                                                {col.udtName}
-                                              </span>
-                                            </div>
-                                          ))
+                                    return (
+                                      <div key={table.name} className="space-y-0.5">
+                                        {/* Table Node */}
+                                        <div className="flex items-center justify-between py-0.5 px-1.5 hover:bg-slate-955/60 rounded cursor-pointer text-slate-350 hover:text-slate-100 group/table-node animate-fade-in">
+                                          <div 
+                                            onClick={() => handleOpenTableTab(schema, table.name, undefined, selectedDatabase)}
+                                            className="flex-1 flex items-center gap-1.5 truncate"
+                                          >
+                                            <span className="truncate text-indigo-100 hover:text-white" title={table.name}>{table.name}</span>
+                                          </div>
+                                          
+                                          <button
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              setExpandedTables(prev => {
+                                                const next = { ...prev, [key]: !prev[key] };
+                                                if (next[key] && !columnsByTable[key]) {
+                                                  fetchColumns(activeConnId, schema, table.name, selectedDatabase);
+                                                }
+                                                return next;
+                                              });
+                                            }}
+                                            className="p-0.5 text-slate-500 hover:text-slate-350 shrink-0"
+                                            title="Show Columns"
+                                          >
+                                            <span className={`text-[8px] block transform transition-transform duration-100 w-2.5 text-center ${isTableExpanded ? 'rotate-90' : ''}`}>
+                                              ▶
+                                            </span>
+                                          </button>
+                                        </div>
+                                        
+                                        {/* Columns List */}
+                                        {isTableExpanded && (
+                                          <div className="pl-3.5 border-l border-slate-800/40 ml-1.5 space-y-0.5">
+                                            {columns.length === 0 ? (
+                                              <div className="text-[9px] text-slate-600 italic py-0.5">Loading...</div>
+                                            ) : (
+                                              columns.map(col => (
+                                                <div 
+                                                  key={col.name} 
+                                                  className="flex items-center justify-between py-0.5 px-1 hover:bg-slate-900/30 rounded text-slate-400 group text-[11px]"
+                                                >
+                                                  <span className="truncate mr-1 flex items-center gap-0.5">
+                                                    {col.isPrimaryKey && <span className="text-amber-400 text-[9px] scale-90" title="Primary Key">🔑</span>}
+                                                    {col.isForeignKey && <span className="text-blue-400 text-[9px] scale-90" title="Foreign Key">🔗</span>}
+                                                    <span className="group-hover:text-slate-200 truncate" title={col.name}>{col.name}</span>
+                                                  </span>
+                                                  <span className="text-[9px] text-slate-600 font-normal shrink-0" title={col.dataType}>
+                                                    {col.udtName}
+                                                  </span>
+                                                </div>
+                                              ))
+                                            )}
+                                          </div>
                                         )}
                                       </div>
-                                    )}
-                                  </div>
-                                );
-                              })
+                                    );
+                                  })
+                                )}
+                              </div>
                             )}
                           </div>
-                        )}
-                      </div>
-                    );
-                  })}
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
-              </>
-              )}
+            </div>
+          ) : (
+            <div className="flex-1 flex flex-col gap-3 min-h-0 overflow-hidden">
+              {/* Bookmarks Section Header */}
+              <div className="flex items-center justify-between shrink-0">
+                <span className="text-[10px] font-bold text-slate-500 tracking-wider uppercase">Bookmarks</span>
+              </div>
+
+              {/* Bookmarks List */}
+              <div className="flex-1 overflow-y-auto custom-scrollbar pr-1">
+                {bookmarks.length === 0 ? (
+                  <div className="text-center py-8 rounded-xl border border-dashed border-slate-800/60 text-slate-500">
+                    <p className="text-xs">No bookmarks saved yet.</p>
+                    <p className="text-[10px] text-slate-600 mt-1">Bookmark tables or query templates to access them quickly.</p>
+                  </div>
+                ) : (() => {
+                  // Group bookmarks by database name
+                  const groupedBookmarks: Record<string, BookmarkType[]> = {};
+                  bookmarks.forEach(b => {
+                    const dbName = b.databaseName || 'postgres';
+                    if (!groupedBookmarks[dbName]) {
+                      groupedBookmarks[dbName] = [];
+                    }
+                    groupedBookmarks[dbName].push(b);
+                  });
+
+                  return (
+                    <div className="space-y-3 text-xs font-mono select-none">
+                      {Object.entries(groupedBookmarks).map(([dbName, dbBookmarks]) => {
+                        const isDbExpanded = expandedBookmarkDbs[dbName] !== false;
+                        const firstBookmark = dbBookmarks[0];
+                        const conn = firstBookmark ? connections.find(c => c.id === firstBookmark.connectionId) : null;
+                        const connName = conn ? conn.name : '';
+                        return (
+                          <div key={dbName} className="space-y-0.5">
+                            {/* Database Node */}
+                            <div 
+                              onClick={() => {
+                                setExpandedBookmarkDbs(prev => ({
+                                  ...prev,
+                                  [dbName]: !prev[dbName]
+                                }));
+                              }}
+                              className="flex items-center gap-1.5 py-1 px-1.5 hover:bg-slate-900/60 rounded-lg cursor-pointer text-indigo-300 hover:text-indigo-200 transition-colors"
+                            >
+                              <span className={`text-[10px] text-slate-500 transform transition-transform duration-100 w-2.5 text-center ${isDbExpanded ? 'rotate-90' : ''}`}>
+                                ▶
+                              </span>
+                              <div className="flex items-baseline gap-1.5 truncate">
+                                <span className="font-semibold truncate">{dbName}</span>
+                                {connName && (
+                                  <span className="text-[9px] text-indigo-400/70 font-normal shrink-0 font-sans" title={`Connection: ${connName}`}>
+                                    ({connName})
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            
+                            {/* Bookmarks List in Database */}
+                            {isDbExpanded && (
+                              <div className="pl-3.5 border-l border-slate-800/80 ml-2 space-y-0.5">
+                                {dbBookmarks.map(b => {
+                                  const isTable = b.type === 'table';
+                                  return (
+                                    <div 
+                                      key={b.id}
+                                      onClick={() => {
+                                        if (b.connectionId && b.connectionId !== activeConnId) {
+                                          handleSelectConnection(b.connectionId);
+                                        }
+                                        if (isTable) {
+                                          handleOpenTableTab(b.schemaName!, b.tableName!, undefined, b.databaseName || undefined);
+                                        } else {
+                                          const q = savedQueries.find(sq => sq.id === b.savedQueryId);
+                                          if (q) {
+                                            setSql(q.sql);
+                                            setActiveTabId('query-editor');
+                                          }
+                                        }
+                                      }}
+                                      className="flex items-center justify-between py-1 px-1.5 hover:bg-slate-900/60 rounded-lg cursor-pointer text-slate-355 hover:text-white transition-colors group/bookmark-item"
+                                    >
+                                      <div className="flex items-center gap-1.5 min-w-0">
+                                        {isTable ? (
+                                          <span className="text-blue-400 text-[10px]" title="Table Bookmark">📁</span>
+                                        ) : (
+                                          <span className="text-amber-400 text-[10px]" title="Query Bookmark">⚡</span>
+                                        )}
+                                        <div className="flex flex-col min-w-0">
+                                          <span className="truncate font-semibold text-slate-300 group-hover/bookmark-item:text-white" title={b.label}>{b.label}</span>
+                                        </div>
+                                      </div>
+                                      <button
+                                        onClick={async (e) => {
+                                          e.stopPropagation();
+                                          try {
+                                            const response = await fetch(`${API_BASE}/bookmarks/${b.id}`, { method: 'DELETE' });
+                                            if (!response.ok) throw new Error();
+                                            await fetchBookmarks();
+                                          } catch (err) {
+                                            alert('Failed to remove bookmark');
+                                          }
+                                        }}
+                                        className="p-0.5 text-slate-500 hover:text-red-400 rounded hover:bg-slate-900 shrink-0 opacity-0 group-hover/bookmark-item:opacity-100 transition-opacity"
+                                        title="Remove bookmark"
+                                      >
+                                        <X className="h-3 w-3" />
+                                      </button>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+              </div>
             </div>
           )}
         </aside>
@@ -2540,14 +2498,9 @@ function App() {
 
       {/* Footer */}
       <footer className="border-t border-slate-800/30 bg-[#080d1a]/30 px-6 py-3 flex flex-col md:flex-row items-center justify-between gap-4 text-xs text-slate-500 mt-auto">
-        <p>© 2026 pg-workbench. Local MVP Environment.</p>
+        <p>© 2026 PG WORKBENCH</p>
         <div className="flex items-center gap-6 font-mono text-[10px]">
-          <span className="flex items-center gap-1">
-            <Terminal className="h-3.5 w-3.5" /> CLI Scripts
-          </span>
-          <span className="flex items-center gap-1">
-            <HelpCircle className="h-3.5 w-3.5" /> Phase 2 & 3 Live
-          </span>
+          <span>Version 0.1</span>
         </div>
       </footer>
 

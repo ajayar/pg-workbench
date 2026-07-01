@@ -41,7 +41,6 @@ packages/
     validators.ts          ← Input validation for connections
 docs/                      ← Architecture notes and screenshots
 data/                      ← Auto-created SQLite DB (git-ignored)
-docker/seed.sql            ← Seed SQL for test Postgres data
 ```
 
 ---
@@ -92,7 +91,6 @@ Schema is initialized at startup in `apps/api/src/services/metadata/db.ts` via `
 | `LOCAL_METADATA_DB` | `./data/metadata.sqlite` | SQLite DB file path |
 | `OPENROUTER_API_KEY` | — | OpenRouter key (optional) |
 | `OPENROUTER_MODEL` | `openai/gpt-4o-mini` | AI model to use |
-| `DATABASE_URL` | — | Postgres URL for seed script |
 | `ENCRYPTION_KEY` | hardcoded fallback | 32-char AES encryption key |
 
 Environment is loaded from the **monorepo root** `.env` file, not from `apps/api/.env`. The server uses a `getProjectRoot()` helper to walk up the directory tree to find `pnpm-workspace.yaml`.
@@ -117,12 +115,6 @@ pnpm dev:api
 pnpm --filter @pg-workbench/shared build
 pnpm --filter @pg-workbench/api build
 pnpm --filter @pg-workbench/web build
-```
-
-### Seed the test database
-```bash
-pnpm db:test:seed
-# Seeds tables: organizations, users, products, orders, order_items, subscriptions, events
 ```
 
 ### Reset metadata (clear all connections, history, etc.)
@@ -181,7 +173,7 @@ Key types from `packages/shared/src/types.ts`:
 Connection {
   id, name, host, port, database, username,
   password?,  // only in create/update payloads
-  sslMode: 'disable' | 'require' | 'verify-ca' | 'verify-full',
+  sslMode: 'disable' | 'require' | 'prefer' | 'allow',
   createdAt, updatedAt
 }
 

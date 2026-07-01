@@ -6,8 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
-    "start": "node dist/index.js",
-    "seed:test-db": "tsx src/scripts/seed-db.ts"
+    "start": "node dist/index.js"
   },
   "dependencies": {
     "@pg-workbench/shared": "workspace:*",
